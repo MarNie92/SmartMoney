@@ -187,18 +187,7 @@ enum CaseOutcome {
     Failed(ApiError),
 }
 
-/// Final payouts implied by Gamma's prices of a resolved market.
-pub fn gamma_payouts(record: &smartmoney_store::MarketRecord) -> Option<Vec<f64>> {
-    let resolved = record
-        .resolution_status
-        .as_deref()
-        .is_some_and(|s| s.eq_ignore_ascii_case("resolved"));
-    let p = &record.outcome_prices;
-    let exact = |v: f64| [0.0, 0.5, 1.0].iter().any(|x| (v - x).abs() < 1e-9);
-    let sums_to_one = (p.iter().sum::<f64>() - 1.0).abs() < 1e-9;
-    (resolved && record.closed && p.len() >= 2 && p.iter().all(|v| exact(*v)) && sums_to_one)
-        .then(|| p.clone())
-}
+pub use smartmoney_collector::api::gamma_payouts;
 
 /// Combine both sources. Returns payouts, their source, and whether the two
 /// sources disagreed (when both were available).

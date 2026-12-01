@@ -156,7 +156,23 @@ async fn sim(State(state): State<AppState>) -> Response {
     };
     let mut data = Vec::new();
     for account in accounts {
-        let positions = match state.store.sim_positions(account.id, 40).await {
+        let stats = match state.store.sim_account_stats(account.id).await {
+            Ok(s) => s,
+            Err(e) => return server_error(e),
+        };
+        let settled = match state
+            .store
+            .sim_positions_by_status(account.id, "settled", 30)
+            .await
+        {
+            Ok(p) => p,
+            Err(e) => return server_error(e),
+        };
+        let open = match state
+            .store
+            .sim_positions_by_status(account.id, "open", 30)
+            .await
+        {
             Ok(p) => p,
             Err(e) => return server_error(e),
         };
@@ -166,7 +182,9 @@ async fn sim(State(state): State<AppState>) -> Response {
         };
         data.push(views::SimAccountView {
             account,
-            positions,
+            stats,
+            settled,
+            open,
             equity,
         });
     }

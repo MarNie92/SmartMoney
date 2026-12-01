@@ -55,6 +55,24 @@ pub struct SimPosition {
     pub title: Option<String>,
 }
 
+/// Account totals over all positions, not just a displayed page.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct SimAccountStats {
+    pub open: i64,
+    pub settled: i64,
+    pub realized_pnl: f64,
+    pub wins: i64,
+    /// Cash put into the settled positions, for a return figure.
+    pub settled_cost: f64,
+}
+
+impl SimAccountStats {
+    /// Return on the settled positions, or `None` before the first one.
+    pub fn roi(&self) -> Option<f64> {
+        (self.settled_cost > 0.0).then(|| self.realized_pnl / self.settled_cost)
+    }
+}
+
 const POSITION_COLUMNS: &str = "p.id, p.account_id, p.condition_id, p.token_id,
     p.outcome_index, p.origin, p.shares, p.avg_price, p.cost_usd, p.fees_usd,
     p.insider_price, p.status, p.payout_usd, p.realized_pnl, p.opened_at,
@@ -218,6 +236,10 @@ impl Store {
     }
 
     /// Latest positions of one account (open first, then recently settled).
+    ///
+    /// Ordering open first means a limit can hide every settled position
+    /// once an account holds more open ones than the limit, so callers
+    /// that want to show results use `sim_positions_by_status`.
     pub async fn sim_positions(&self, account_id: i64, limit: i64) -> Result<Vec<SimPosition>> {
         Ok(sqlx::query_as(&format!(
             "SELECT {POSITION_COLUMNS} FROM sim_positions p
@@ -226,6 +248,51 @@ impl Store {
              ORDER BY p.status = 'open' DESC, p.opened_at DESC LIMIT ?",
         ))
         .bind(account_id)
+        .bind(limit)
+        .fetch_all(self.pool())
+        .await?)
+    }
+
+    /// Totals of one account, counted in the database rather than over a
+    /// page of rows, so a display limit cannot distort them.
+    pub async fn sim_account_stats(&self, account_id: i64) -> Result<SimAccountStats> {
+        let row: (i64, i64, f64, i64, f64) = sqlx::query_as(
+            "SELECT
+                COALESCE(SUM(status = 'open'), 0),
+                COALESCE(SUM(status = 'settled'), 0),
+                COALESCE(SUM(CASE WHEN status = 'settled' THEN realized_pnl END), 0.0),
+                COALESCE(SUM(status = 'settled' AND realized_pnl > 0), 0),
+                COALESCE(SUM(CASE WHEN status = 'settled' THEN cost_usd END), 0.0)
+             FROM sim_positions WHERE account_id = ?",
+        )
+        .bind(account_id)
+        .fetch_one(self.pool())
+        .await?;
+        Ok(SimAccountStats {
+            open: row.0,
+            settled: row.1,
+            realized_pnl: row.2,
+            wins: row.3,
+            settled_cost: row.4,
+        })
+    }
+
+    /// Positions of one account with a given status, newest activity
+    /// first: settled by settlement time, open by opening time.
+    pub async fn sim_positions_by_status(
+        &self,
+        account_id: i64,
+        status: &str,
+        limit: i64,
+    ) -> Result<Vec<SimPosition>> {
+        Ok(sqlx::query_as(&format!(
+            "SELECT {POSITION_COLUMNS} FROM sim_positions p
+             LEFT JOIN markets m ON m.condition_id = p.condition_id
+             WHERE p.account_id = ? AND p.status = ?
+             ORDER BY COALESCE(p.settled_at, p.opened_at) DESC LIMIT ?",
+        ))
+        .bind(account_id)
+        .bind(status)
         .bind(limit)
         .fetch_all(self.pool())
         .await?)
@@ -350,6 +417,53 @@ mod tests {
         assert!((after[0].cash - 5004.0).abs() < 1e-9);
 
         assert!(store.open_sim_positions().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn totals_and_listings_do_not_hide_settled_positions() {
+        let store = Store::open_in_memory().await.unwrap();
+        let acc = store
+            .ensure_sim_account("favorites98", "{}", 10_000.0, 1)
+            .await
+            .unwrap();
+        // One settled winner, then three open positions opened later.
+        let mut first = pos(acc.id);
+        let id = store.open_sim_position(&first).await.unwrap();
+        store
+            .settle_sim_position(id, 110.0, 11.0, 500)
+            .await
+            .unwrap();
+        for i in 0..3 {
+            first.condition_id = format!("0xopen{i}");
+            first.decided_at = 1_000 + i;
+            first.filled_at = 1_000 + i;
+            store.open_sim_position(&first).await.unwrap();
+        }
+
+        let stats = store.sim_account_stats(acc.id).await.unwrap();
+        assert_eq!((stats.open, stats.settled, stats.wins), (3, 1, 1));
+        assert!((stats.realized_pnl - 11.0).abs() < 1e-9);
+        assert!((stats.roi().unwrap() - 11.0 / 99.0).abs() < 1e-9);
+
+        // The old listing puts open first, so a small limit buries the
+        // settled position; the split listing always finds it.
+        let paged = store.sim_positions(acc.id, 3).await.unwrap();
+        assert!(
+            paged.iter().all(|p| p.status == "open"),
+            "regression guard: open positions fill the page"
+        );
+        let settled = store
+            .sim_positions_by_status(acc.id, "settled", 30)
+            .await
+            .unwrap();
+        assert_eq!(settled.len(), 1);
+        assert_eq!(settled[0].id, id);
+        let open = store
+            .sim_positions_by_status(acc.id, "open", 30)
+            .await
+            .unwrap();
+        assert_eq!(open.len(), 3);
+        assert_eq!(open[0].condition_id, "0xopen2", "newest first");
     }
 
     #[tokio::test]
