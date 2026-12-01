@@ -3,7 +3,7 @@
 
 use crate::client::{ApiError, PolymarketClient};
 use smartmoney_core::config::CollectorConfig;
-use smartmoney_store::{Store, StoreError, WalletRecord};
+use smartmoney_store::{Resolution, Store, StoreError, WalletRecord};
 use std::time::Duration;
 use tokio::sync::{mpsc, watch};
 
@@ -288,14 +288,29 @@ impl Collector {
         for condition_id in due {
             // Refresh Gamma data (closed flag, final prices); bumps fetched_at
             // so the batch rotates through all pending markets.
+            let mut record = None;
             if let Some(m) = self.client.gamma_market(&condition_id).await? {
-                let record = m.value.into_record(Some(m.raw.to_string()), now_ts());
-                self.store.upsert_market(&record).await?;
+                let r = m.value.into_record(Some(m.raw.to_string()), now_ts());
+                self.store.upsert_market(&r).await?;
+                record = Some(r);
             }
-            let Some(row) = self.client.resolution(&condition_id).await? else {
-                continue;
-            };
-            if let Some(resolution) = row.to_resolution() {
+            let row = self.client.resolution(&condition_id).await?;
+            // The payouts array is often missing even on resolved markets,
+            // so fall back to Gamma's final prices.
+            let resolution = row.as_ref().and_then(|r| r.to_resolution()).or_else(|| {
+                let record = record.as_ref()?;
+                let payouts = crate::api::gamma_payouts(record)?;
+                Some(Resolution {
+                    status: "resolved".to_owned(),
+                    payouts,
+                    resolved_at: row.as_ref().and_then(|r| {
+                        r.resolved_at
+                            .as_deref()
+                            .and_then(crate::api::parse_datetime)
+                    }),
+                })
+            });
+            if let Some(resolution) = resolution {
                 self.store
                     .set_market_resolution(&condition_id, &resolution)
                     .await?;

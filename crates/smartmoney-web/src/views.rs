@@ -3,7 +3,7 @@
 use crate::format::{ago, category_label, cents, days, explain, short_addr, usd};
 use maud::{html, Markup, DOCTYPE};
 use smartmoney_core::config::ScoreWeights;
-use smartmoney_store::sim::{SimAccount, SimPosition};
+use smartmoney_store::sim::{SimAccount, SimAccountStats, SimPosition};
 use smartmoney_store::{ScoredTrade, WalletRecord};
 
 /// Collector polls older than this are flagged as stale.
@@ -348,31 +348,63 @@ pub fn not_found() -> Markup {
 /// One paper-trading account with its latest positions and equity.
 pub struct SimAccountView {
     pub account: SimAccount,
-    pub positions: Vec<SimPosition>,
+    pub stats: SimAccountStats,
+    /// Most recently settled positions, newest first.
+    pub settled: Vec<SimPosition>,
+    /// Most recently opened positions still running.
+    pub open: Vec<SimPosition>,
     pub equity: Option<f64>,
 }
 
 fn sim_summary(v: &SimAccountView) -> Markup {
-    let settled: Vec<&SimPosition> = v
-        .positions
-        .iter()
-        .filter(|p| p.status == "settled")
-        .collect();
-    let open = v.positions.iter().filter(|p| p.status == "open").count();
-    let realized: f64 = settled.iter().filter_map(|p| p.realized_pnl).sum();
-    let wins = settled
-        .iter()
-        .filter(|p| p.realized_pnl.unwrap_or(0.0) > 0.0)
-        .count();
+    let st = &v.stats;
     html! {
         p.status {
             "Kasse " (usd(v.account.cash))
             @if let Some(e) = v.equity { " · Gesamtwert " (usd(e)) }
-            " · offen " (open)
-            " · abgerechnet " (settled.len())
-            @if !settled.is_empty() {
-                " (" (wins) " Gewinne) · realisiert "
-                span.pnl.neg[realized < 0.0] { (format!("{realized:+.2}$")) }
+            " · offen " (st.open)
+            " · abgerechnet " (st.settled)
+            @if st.settled > 0 {
+                " (" (st.wins) " Gewinne) · realisiert "
+                span.pnl.neg[st.realized_pnl < 0.0] { (format!("{:+.2}$", st.realized_pnl)) }
+                @if let Some(roi) = st.roi() {
+                    " · Rendite "
+                    span.pnl.neg[roi < 0.0] { (format!("{:+.1} %", roi * 100.0)) }
+                }
+            }
+        }
+    }
+}
+
+fn position_table(rows: &[SimPosition], now: i64) -> Markup {
+    html! {
+        table.sim {
+            thead {
+                tr {
+                    th { "Zeit" }
+                    th { "Markt" }
+                    th.num { "Anteile" }
+                    th.num { "Kurs" }
+                    th.num { "Einsatz" }
+                    th.num { "Ergebnis" }
+                }
+            }
+            tbody {
+                @for p in rows {
+                    tr {
+                        td { (ago(p.settled_at.unwrap_or(p.opened_at), now)) }
+                        td.title { (p.title.as_deref().unwrap_or(&p.condition_id)) }
+                        td.num { (format!("{:.0}", p.shares)) }
+                        td.num { (cents(p.avg_price)) }
+                        td.num { (usd(p.cost_usd)) }
+                        td.num {
+                            @match p.realized_pnl {
+                                Some(r) => span.pnl.neg[r < 0.0] { (format!("{r:+.2}$")) },
+                                None => span.muted { "offen" },
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -391,40 +423,16 @@ pub fn sim_page(accounts: &[SimAccountView], now: i64) -> Markup {
                 section.sim-account {
                     h2 { (v.account.strategy) }
                     (sim_summary(v))
-                    @if v.positions.is_empty() {
+                    @if v.stats.settled == 0 && v.stats.open == 0 {
                         p.empty { "Noch keine Positionen." }
-                    } @else {
-                        table.sim {
-                            thead {
-                                tr {
-                                    th { "Zeit" }
-                                    th { "Markt" }
-                                    th.num { "Anteile" }
-                                    th.num { "Kurs" }
-                                    th.num { "Einsatz" }
-                                    th.num { "Ergebnis" }
-                                }
-                            }
-                            tbody {
-                                @for p in &v.positions {
-                                    tr {
-                                        td { (ago(p.opened_at, now)) }
-                                        td.title {
-                                            (p.title.as_deref().unwrap_or(&p.condition_id))
-                                        }
-                                        td.num { (format!("{:.0}", p.shares)) }
-                                        td.num { (cents(p.avg_price)) }
-                                        td.num { (usd(p.cost_usd)) }
-                                        td.num {
-                                            @match p.realized_pnl {
-                                                Some(r) => span.pnl.neg[r < 0.0] { (format!("{r:+.2}$")) },
-                                                None => span.muted { "offen" },
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    }
+                    @if !v.settled.is_empty() {
+                        h3 { "Abgerechnet (" (v.stats.settled) ")" }
+                        (position_table(&v.settled, now))
+                    }
+                    @if !v.open.is_empty() {
+                        h3 { "Offen (" (v.stats.open) ")" }
+                        (position_table(&v.open, now))
                     }
                 }
             }

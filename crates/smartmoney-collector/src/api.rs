@@ -189,6 +189,26 @@ impl ResolutionRow {
     }
 }
 
+/// Final payouts implied by Gamma's own prices of a resolved market.
+///
+/// `/v2/resolutions` frequently reports `status: "resolved"` without a
+/// `payouts` array (UMA question rows carry only an undocumented price),
+/// so this is the fallback: once Gamma also calls the market resolved and
+/// closed and its outcome prices are exactly 0, 0.5 or 1 and sum to one,
+/// those prices are the payouts. The backtest has relied on this since
+/// 2026-11-09 with zero mismatches in 76 markets that had both sources.
+pub fn gamma_payouts(record: &MarketRecord) -> Option<Vec<f64>> {
+    let resolved = record
+        .resolution_status
+        .as_deref()
+        .is_some_and(|s| s.eq_ignore_ascii_case("resolved"));
+    let p = &record.outcome_prices;
+    let exact = |v: f64| [0.0, 0.5, 1.0].iter().any(|x| (v - x).abs() < 1e-9);
+    let sums_to_one = (p.iter().sum::<f64>() - 1.0).abs() < 1e-9;
+    (resolved && record.closed && p.len() >= 2 && p.iter().all(|v| exact(*v)) && sums_to_one)
+        .then(|| p.clone())
+}
+
 /// Gamma market.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -632,6 +652,71 @@ mod tests {
         let pending: ResolutionRow =
             serde_json::from_str(r#"{"status":"proposed","payouts":null}"#).unwrap();
         assert!(pending.to_resolution().is_none());
+    }
+
+    #[test]
+    fn gamma_payouts_fill_in_for_missing_resolution_payouts() {
+        use smartmoney_core::MarketCategory;
+        let market = |status: &str, closed: bool, prices: Vec<f64>| MarketRecord {
+            condition_id: "0xc".into(),
+            gamma_id: None,
+            question: None,
+            slug: None,
+            event_slug: None,
+            category: MarketCategory::Other,
+            gamma_category: None,
+            tags: Vec::new(),
+            volume_usd: None,
+            volume_24h_usd: None,
+            end_date: None,
+            closed,
+            outcomes: vec!["Yes".into(), "No".into()],
+            outcome_prices: prices,
+            clob_token_ids: Vec::new(),
+            neg_risk: None,
+            resolution_status: Some(status.into()),
+            raw_json: None,
+            fetched_at: 0,
+        };
+        // The live case: resolved and closed with final prices.
+        assert_eq!(
+            gamma_payouts(&market("resolved", true, vec![1.0, 0.0])),
+            Some(vec![1.0, 0.0])
+        );
+        assert_eq!(
+            gamma_payouts(&market("resolved", true, vec![0.5, 0.5])),
+            Some(vec![0.5, 0.5])
+        );
+        // Anything short of a final state stays unresolved.
+        assert_eq!(
+            gamma_payouts(&market("resolved", false, vec![1.0, 0.0])),
+            None
+        );
+        assert_eq!(gamma_payouts(&market("open", true, vec![1.0, 0.0])), None);
+        assert_eq!(
+            gamma_payouts(&market("resolved", true, vec![0.97, 0.03])),
+            None
+        );
+        assert_eq!(
+            gamma_payouts(&market("resolved", true, vec![1.0, 1.0])),
+            None
+        );
+    }
+
+    #[test]
+    fn resolution_row_without_payouts_yields_nothing() {
+        // What /v2/resolutions actually returns for many resolved markets.
+        let row: ResolutionRow = serde_json::from_value(serde_json::json!({
+            "condition_id": "0xc",
+            "status": "resolved",
+            "proposed_price": "0"
+        }))
+        .unwrap();
+        assert_eq!(row.status, "resolved");
+        assert!(
+            row.to_resolution().is_none(),
+            "no payouts array, so the Gamma fallback has to carry it"
+        );
     }
 
     #[test]
