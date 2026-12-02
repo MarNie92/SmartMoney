@@ -176,6 +176,31 @@ like survival markets, a higher threshold being harder. The scanner
 must classify the direction of the implication per event before
 comparing anything (scratchpad ladders2.js).
 
+## Settlement was broken until 2026-12-02 (three faults)
+
+The user noticed finished bets were not showing. Three separate
+defects, all now fixed with regression tests:
+
+1. The resolution loop only accepted a payouts array from
+   /v2/resolutions, which for many resolved markets returns only an
+   undocumented proposed_price. 81 paper positions sat open although
+   their market had ended. The Gamma final-price fallback the backtest
+   had used since 2026-11-09 now lives in smartmoney-collector::api
+   (gamma_payouts) and both callers share it.
+2. The dashboard listed positions open-first with a limit of 40, so
+   with 228 open positions no settled one was visible, and the summary
+   counted only that page. Listings are now per status and the totals
+   come from sim_account_stats.
+3. The resolution queue holds every market ever collected (2943) and
+   was walked 25 per 10 min by last-checked order, so a held position
+   waited up to a day. Markets with an open simulated position now sort
+   first and the batch is 100.
+
+Lesson for future work: a measurement that shows nothing is a bug
+report until proven otherwise. Had the review run on 2026-12-07
+without this, it would have drawn conclusions from whichever subset
+happened to have settled.
+
 ## Next session: favorites98 interim review (~2026-12-07)
 
 Agreed on 2026-11-24 to leave the running measurement alone for two
