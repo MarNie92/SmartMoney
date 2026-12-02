@@ -17,7 +17,10 @@ const PAGE_LIMIT: u32 = 100;
 const MAX_PAGES: usize = 10;
 const POSITIONS_LIMIT: u32 = 100;
 const RESOLUTION_INTERVAL: Duration = Duration::from_secs(600);
-const RESOLUTION_BATCH: i64 = 25;
+/// Markets checked per cycle. Two requests each, paced by the client,
+/// so 100 is about 40 s of a 10 minute interval and stays far below the
+/// API limits.
+const RESOLUTION_BATCH: i64 = 100;
 
 #[derive(Debug, thiserror::Error)]
 pub enum CollectorError {
