@@ -198,11 +198,19 @@ impl Store {
 
     /// Markets without a recorded resolution whose end date has passed (or
     /// that Gamma reports as closed). Oldest check first.
+    /// Markets that may have resolved, oldest check first. Markets a paper
+    /// position is riding on come first: the queue holds every market we
+    /// ever collected, so without this a settlement waits for a full
+    /// rotation (about a day) behind thousands of irrelevant ones.
     pub async fn markets_awaiting_resolution(&self, now: i64, limit: i64) -> Result<Vec<String>> {
         let ids = sqlx::query_scalar(
-            "SELECT condition_id FROM markets
-             WHERE payouts_json IS NULL AND (closed = 1 OR end_date <= ?)
-             ORDER BY fetched_at ASC LIMIT ?",
+            "SELECT m.condition_id FROM markets m
+             WHERE m.payouts_json IS NULL AND (m.closed = 1 OR m.end_date <= ?)
+             ORDER BY EXISTS (
+                 SELECT 1 FROM sim_positions p
+                 WHERE p.condition_id = m.condition_id AND p.status = 'open'
+             ) DESC, m.fetched_at ASC
+             LIMIT ?",
         )
         .bind(now)
         .bind(limit)
@@ -474,6 +482,49 @@ mod tests {
         assert_eq!(row.side, "BUY");
         let recent = store.recent_trades(10).await.unwrap();
         assert_eq!(recent[0].transaction_hash, "0x2");
+    }
+
+    #[tokio::test]
+    async fn held_markets_jump_the_resolution_queue() {
+        let store = Store::open_in_memory().await.unwrap();
+        // An old market nobody holds, and a newer one a paper position
+        // rides on. Age alone would put the old one first.
+        let mut older = market("0xold");
+        older.fetched_at = 0;
+        store.upsert_market(&older).await.unwrap();
+        let mut held = market("0xheld");
+        held.fetched_at = 999;
+        store.upsert_market(&held).await.unwrap();
+        let acc = store
+            .ensure_sim_account("s", "{}", 1_000.0, 0)
+            .await
+            .unwrap();
+        store
+            .open_sim_position(&crate::sim::NewSimPosition {
+                account_id: acc.id,
+                score_id: None,
+                condition_id: "0xheld".into(),
+                token_id: "t".into(),
+                outcome_index: Some(0),
+                origin: "auto".into(),
+                shares: 10.0,
+                avg_price: 0.5,
+                cost_usd: 5.0,
+                fees_usd: 0.0,
+                trigger_price: None,
+                decided_at: 0,
+                filled_at: 0,
+                snapshot_id: None,
+            })
+            .await
+            .unwrap();
+        let queue = store.markets_awaiting_resolution(1000, 10).await.unwrap();
+        assert_eq!(
+            queue.first().map(String::as_str),
+            Some("0xheld"),
+            "a settlement must not wait behind markets we do not hold"
+        );
+        assert!(queue.contains(&"0xold".to_string()), "others still follow");
     }
 
     #[tokio::test]
