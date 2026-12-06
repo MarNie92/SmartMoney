@@ -206,7 +206,7 @@ impl Collector {
         // mark only looks back that far, so a slower cycle drops trades.
         let enrich_ms = enrich_started.elapsed().as_millis();
         let total_ms = started.elapsed().as_millis();
-        if total_ms > (OVERLAP_SECONDS as u128) * 500 {
+        if total_ms > 20_000 {
             tracing::warn!(
                 total_ms,
                 paging_ms,
@@ -303,10 +303,12 @@ impl Collector {
 
     /// Refresh markets past their end date and record final payouts.
     pub async fn check_resolutions(&self) -> Result<usize, CollectorError> {
+        let started = std::time::Instant::now();
         let due = self
             .store
             .markets_awaiting_resolution(now_ts(), RESOLUTION_BATCH)
             .await?;
+        let due_len = due.len();
         let mut resolved = 0;
         for condition_id in due {
             // Refresh Gamma data (closed flag, final prices); bumps fetched_at
@@ -342,6 +344,12 @@ impl Collector {
                     .await;
             }
         }
+        tracing::info!(
+            ms = started.elapsed().as_millis(),
+            checked = due_len,
+            resolved,
+            "resolution pass"
+        );
         Ok(resolved)
     }
 
