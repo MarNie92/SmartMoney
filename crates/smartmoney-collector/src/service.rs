@@ -128,6 +128,7 @@ impl Collector {
         let stop_before = last_ts.map(|ts| ts - OVERLAP_SECONDS);
         let max_pages = if last_ts.is_some() { MAX_PAGES } else { 1 };
 
+        let started = std::time::Instant::now();
         let mut stats = PollStats::default();
         let mut newest = last_ts;
         let mut cursor: Option<String> = None;
@@ -178,7 +179,9 @@ impl Collector {
         }
 
         // Oldest first so events reach the scorer in chronological order.
+        let paging_ms = started.elapsed().as_millis();
         to_enrich.sort_by_key(|(id, t)| (t.timestamp, *id));
+        let enrich_started = std::time::Instant::now();
         for (id, trade) in to_enrich {
             if let Err(e) = self.enrich_market(&trade.condition_id).await {
                 tracing::warn!(error = %e, condition = %trade.condition_id, "market enrichment failed");
@@ -198,6 +201,23 @@ impl Collector {
                 snapshot_id,
             })
             .await;
+        }
+        // A poll must finish well inside OVERLAP_SECONDS: the high-water
+        // mark only looks back that far, so a slower cycle drops trades.
+        let enrich_ms = enrich_started.elapsed().as_millis();
+        let total_ms = started.elapsed().as_millis();
+        if total_ms > (OVERLAP_SECONDS as u128) * 500 {
+            tracing::warn!(
+                total_ms,
+                paging_ms,
+                enrich_ms,
+                pages = stats.pages,
+                seen = stats.seen,
+                new = stats.new_trades.len(),
+                "slow poll: approaching the overlap window"
+            );
+        } else {
+            tracing::debug!(total_ms, paging_ms, enrich_ms, "poll timing");
         }
         Ok(stats)
     }
