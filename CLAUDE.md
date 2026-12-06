@@ -201,22 +201,35 @@ report until proven otherwise. Had the review run on 2026-12-07
 without this, it would have drawn conclusions from whichever subset
 happened to have settled.
 
-## Next session: favorites98 interim review (~2026-12-07)
+## favorites98 interim review 2026-12-06, and the plan to 2027-02-06
 
-Agreed on 2026-11-24 to leave the running measurement alone for two
-weeks and then take stock. Nothing should be changed in the meantime:
-every change to a live experiment costs comparability.
+92 settled (90 won, 2 lost), +$66.51 = **+0.72 %**, per-bet spread
+15.2 %, so the 95 % interval runs **-2.37 % to +3.82 %**. The loss rate
+of 2.2 % is a little under the 3 % the 97c entry implies, so the tail
+risk behaves as priced. The backtest's +3.1 % is still inside the
+interval but the estimate sits at a quarter of it: not refuted, not
+shown. 221 positions remain open, 169 of them maturing in 21-45 days,
+entries run about 13 a day.
 
-State at the pause: favorites98 open with 158 positions and one
-settled, cash $134k of $150k, horizons 7-76 days (mean 26.6), entry
-prices around 97c. The oldest entries are from 2026-11-15, so a first
-wave of settlements is due during these two weeks; expect roughly
-30-60 settled by the review, well short of the pre-registered 100, so
-read it as a direction, not a verdict. anchor2 is retired with two
-positions still running out. Alerts run at about 5 a day under the
-marker rule. Still open from before the holiday: the user wants the
-project renamed from SmartMoney to OddsHunter (repo, crates, service,
-paths, database) — a flat rename plus a redeploy.
+**Defect in our own pre-registration, found here:** the criterion says
+"ROI after fees > 0 with >= 100 settled positions", with no
+significance requirement. At 15 % spread and 100 bets, a strategy with
+no edge passes that half the time, and we will cross 100 within days
+at a positive ROI. The rule was written too weak in November. It is
+deliberately not being rewritten after seeing data; instead, when 100
+is reached, record that it is formally met AND that it proves nothing.
+It is not a green light for real money.
+
+**Decision taken 2026-12-06: run to the pre-registered 2027-02-06, no
+earlier.** Projected ~300 settled by then, narrowing the interval to
+about +-1.7 %, which settles whether +3.1 % holds. A +1 % edge stays
+undecidable either way (that needs ~1800 bets, roughly half a year).
+Stopping early because the number currently looks positive is exactly
+the error avoided all along. Change nothing in the meantime.
+
+Also still open: the user wants the project renamed from SmartMoney to
+OddsHunter (repo, crates, service, paths, database) — a flat rename
+plus a redeploy.
 
 ## Current status
 
