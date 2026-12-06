@@ -11,7 +11,13 @@ use tokio::sync::{mpsc, watch};
 pub const STATE_LAST_TRADE_TS: &str = "collector.trades.last_ts";
 /// Re-read trades this many seconds older than the newest one seen, so trades
 /// that appear late in the feed are not missed (duplicates are ignored).
-const OVERLAP_SECONDS: i64 = 300;
+/// How far back a poll re-examines trades it may already hold. The Data
+/// API serves /v2/trades from a cache that only refreshes about every
+/// five minutes (measured 2026-12-06: the newest trade stayed unchanged
+/// for 290 s, then jumped 330 s), so a 300 s window sat exactly on that
+/// edge. Re-examined trades cost nothing: the UNIQUE constraint drops
+/// them.
+const OVERLAP_SECONDS: i64 = 900;
 const PAGE_LIMIT: u32 = 100;
 /// Page cap per poll (first run: only one page, no deep backfill).
 const MAX_PAGES: usize = 10;
@@ -206,7 +212,7 @@ impl Collector {
         // mark only looks back that far, so a slower cycle drops trades.
         let enrich_ms = enrich_started.elapsed().as_millis();
         let total_ms = started.elapsed().as_millis();
-        if total_ms > 20_000 {
+        if total_ms > 120_000 {
             tracing::warn!(
                 total_ms,
                 paging_ms,
