@@ -11,7 +11,13 @@ use tokio::sync::{mpsc, watch};
 pub const STATE_LAST_TRADE_TS: &str = "collector.trades.last_ts";
 /// Re-read trades this many seconds older than the newest one seen, so trades
 /// that appear late in the feed are not missed (duplicates are ignored).
-const OVERLAP_SECONDS: i64 = 300;
+/// How far back a poll re-examines trades it may already hold. The Data
+/// API serves /v2/trades from a cache that only refreshes about every
+/// five minutes (measured 2026-12-06: the newest trade stayed unchanged
+/// for 290 s, then jumped 330 s), so a 300 s window sat exactly on that
+/// edge. Re-examined trades cost nothing: the UNIQUE constraint drops
+/// them.
+const OVERLAP_SECONDS: i64 = 900;
 const PAGE_LIMIT: u32 = 100;
 /// Page cap per poll (first run: only one page, no deep backfill).
 const MAX_PAGES: usize = 10;
@@ -128,6 +134,7 @@ impl Collector {
         let stop_before = last_ts.map(|ts| ts - OVERLAP_SECONDS);
         let max_pages = if last_ts.is_some() { MAX_PAGES } else { 1 };
 
+        let started = std::time::Instant::now();
         let mut stats = PollStats::default();
         let mut newest = last_ts;
         let mut cursor: Option<String> = None;
@@ -178,7 +185,9 @@ impl Collector {
         }
 
         // Oldest first so events reach the scorer in chronological order.
+        let paging_ms = started.elapsed().as_millis();
         to_enrich.sort_by_key(|(id, t)| (t.timestamp, *id));
+        let enrich_started = std::time::Instant::now();
         for (id, trade) in to_enrich {
             if let Err(e) = self.enrich_market(&trade.condition_id).await {
                 tracing::warn!(error = %e, condition = %trade.condition_id, "market enrichment failed");
@@ -198,6 +207,23 @@ impl Collector {
                 snapshot_id,
             })
             .await;
+        }
+        // A poll must finish well inside OVERLAP_SECONDS: the high-water
+        // mark only looks back that far, so a slower cycle drops trades.
+        let enrich_ms = enrich_started.elapsed().as_millis();
+        let total_ms = started.elapsed().as_millis();
+        if total_ms > 120_000 {
+            tracing::warn!(
+                total_ms,
+                paging_ms,
+                enrich_ms,
+                pages = stats.pages,
+                seen = stats.seen,
+                new = stats.new_trades.len(),
+                "slow poll: approaching the overlap window"
+            );
+        } else {
+            tracing::debug!(total_ms, paging_ms, enrich_ms, "poll timing");
         }
         Ok(stats)
     }
@@ -283,10 +309,12 @@ impl Collector {
 
     /// Refresh markets past their end date and record final payouts.
     pub async fn check_resolutions(&self) -> Result<usize, CollectorError> {
+        let started = std::time::Instant::now();
         let due = self
             .store
             .markets_awaiting_resolution(now_ts(), RESOLUTION_BATCH)
             .await?;
+        let due_len = due.len();
         let mut resolved = 0;
         for condition_id in due {
             // Refresh Gamma data (closed flag, final prices); bumps fetched_at
@@ -322,6 +350,12 @@ impl Collector {
                     .await;
             }
         }
+        tracing::info!(
+            ms = started.elapsed().as_millis(),
+            checked = due_len,
+            resolved,
+            "resolution pass"
+        );
         Ok(resolved)
     }
 

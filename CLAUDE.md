@@ -201,6 +201,29 @@ report until proven otherwise. Had the review run on 2026-12-07
 without this, it would have drawn conclusions from whichever subset
 happened to have settled.
 
+## The trades API is cached about five minutes (2026-12-06)
+
+Logged polls were 300 s apart although the collector is configured for
+30 s, which looked like a starved collector dropping trades. It was
+not. The "collected trades" line is only written when a poll finds
+something new, and debug logging showed polls firing exactly every
+30 s. Measured directly against /v2/trades: the newest trade stayed at
+20:12:35 through eight requests over 290 s, then jumped to 20:18:05.
+The endpoint is served from a cache that refreshes roughly every five
+minutes, so nine polls in ten legitimately see nothing new and each
+refresh delivers 55-79 trades at once.
+
+No trades were lost. OVERLAP_SECONDS was nevertheless raised from 300
+to 900: it sat exactly on the refresh interval, and re-examined trades
+cost nothing because the UNIQUE constraint drops them. A poll itself
+takes about 30 s, nearly all of it enrichment (0.3 s paging); the
+resolution pass takes 40 s for 100 markets. Both are logged, the poll
+only when it exceeds 120 s.
+
+Lesson, the mirror image of the settlement one: a measurement that
+looks broken is not proof that it is. Both the alarm and the
+all-clear need their own evidence.
+
 ## favorites98 interim review 2026-12-06, and the plan to 2027-02-06
 
 92 settled (90 won, 2 lost), +$66.51 = **+0.72 %**, per-bet spread
