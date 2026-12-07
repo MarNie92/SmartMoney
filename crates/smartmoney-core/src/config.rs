@@ -280,6 +280,7 @@ pub struct SimulationConfig {
     pub strategies: Vec<StrategyConfig>,
     pub favorites: FavoritesConfig,
     pub anchor: AnchorSimConfig,
+    pub alerts: AlertsConfig,
 }
 
 /// Forward paper test "favorites98" (ROADMAP Phase 5, pre-registered
@@ -316,6 +317,36 @@ impl Default for FavoritesConfig {
             // out of cash would silently drop signals and truncate the
             // sample by arrival order rather than by the rule.
             starting_balance_usd: 150_000.0,
+        }
+    }
+}
+
+/// Forward paper test "alerts" (ROADMAP Phase 5, pre-registered
+/// 2026-12-07 before any code): follow every insider alert into the
+/// side the alerting wallet bought.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AlertsConfig {
+    pub enabled: bool,
+    /// The market must end within this many days, or it cannot settle
+    /// inside the test (alert markets average 158 days).
+    pub max_days_to_end: i64,
+    /// Skip when the fill would land more than this far above the
+    /// triggering trade's price. Entries average 15.8c, where a move
+    /// from 7c to 9c already eats any edge.
+    pub max_price_move_pct: f64,
+    pub stake_usd: f64,
+    pub starting_balance_usd: f64,
+}
+
+impl Default for AlertsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_days_to_end: 60,
+            max_price_move_pct: 20.0,
+            stake_usd: 100.0,
+            starting_balance_usd: 50_000.0,
         }
     }
 }
@@ -397,6 +428,7 @@ impl Default for SimulationConfig {
             manual_strategy: "manual".into(),
             favorites: FavoritesConfig::default(),
             anchor: AnchorSimConfig::default(),
+            alerts: AlertsConfig::default(),
             strategies: vec![
                 strategy("score60", 60.0),
                 strategy("score70", 70.0),
