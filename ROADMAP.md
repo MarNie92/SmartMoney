@@ -348,6 +348,59 @@ that strategy. SmartMoney stays read-only: simulated fills only.
       backtest it is meant to confirm; tightening it now would break
       that comparison.
 
+### Strategy `alerts`, pre-registered 2026-12-07 before any code
+
+Hypothesis: a trade that raises an insider alert is informed, so
+buying the same side profits. Nine strategy searches have failed, and
+a retrospective look at the 17 alerts resolved so far showed +334 %,
+which is not evidence: two of its seven winners were the same Bayern
+fixture (the draw market and the win market), the sample is 17, the
+payouts are far too skewed for a normal confidence interval, and the
+rule was chosen before the return was computed rather than after. This
+settles it properly instead.
+
+- Trigger: any alert under the rule in force (score >= 60 AND a
+  longshot price or a wallet cluster). Buy the same outcome the
+  alerting wallet bought.
+- **At most one position per event**, not per market. In 125 alerts
+  there were only 51 distinct events; one event alone produced 22
+  alerts and another 12. Without this the sample would measure a
+  handful of events, and settled positions would not be independent.
+  With it, settled positions are distinct events by construction.
+- Horizon: the market must end within 60 days. Alert markets average
+  158 days to the end date and some run to 2028; the cap keeps 67 % of
+  alerts and makes settlement possible inside the test.
+- Price guard: skip when the fill would land more than 20 % above the
+  triggering trade's price. Entries average 15.8c, where 7c to 9c is
+  already 29 % worse and would eat any edge. Skips are counted.
+- $100 stake, taker fill walking the live CLOB book, fee by category,
+  skipped when the book cannot absorb half the stake; $50,000 starting
+  balance so cash never binds; hold to resolution. Same engine as
+  favorites98.
+- The triggering score is stored on the position, so the delay between
+  the original trade and our entry is measurable. The Data API caches
+  /v2/trades about five minutes, so entries land 0-6 minutes late and
+  the analysis must show whether an edge survives that.
+
+**PASS requires all three**, evaluated on 2027-03-31 or at 150 settled
+positions, whichever comes first:
+
+1. at least 60 settled positions (= 60 independent events),
+2. ROI after fees and slippage above zero,
+3. a 95 % confidence interval excluding zero, computed by **bootstrap**
+   over positions, not the normal approximation.
+
+Point 3 corrects two earlier mistakes: favorites98's criterion asked
+only for "ROI > 0", which a worthless strategy passes half the time,
+and the retrospective alert figure came with a normal-theory interval
+of "+10 % to +657 %" that meant nothing at twelvefold payouts. Below
+60 settled positions the result is **inconclusive**, not a pass.
+
+Reported but not deciding: breakdown by marker type (112 longshot
+versus 18 cluster alerts so far), by entry delay, and against
+non-alerting trades >= $1000 in the same markets. The test starts from
+zero at launch; the alerts already resolved are not counted.
+
 ## Phase 6: Full dashboard (milestone 7)
 
 - [ ] Signal feed for both kinds with filters
