@@ -77,6 +77,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_price_guard_rejects_a_book_that_already_moved() {
+        use crate::alerts::price_within_guard;
+        // An alert on a 7c longshot. The wallet's own buy lifted the
+        // book: the best ask is now 9c.
+        let moved = plan_taker_buy(&[(0.09, 10_000.0)], 100.0, 0.04).unwrap();
+        assert!(
+            !price_within_guard(moved.avg_price, 0.07, 20.0),
+            "9c is 29 % above 7c and must not be followed"
+        );
+        // A book that barely moved is still worth taking.
+        let intact = plan_taker_buy(&[(0.075, 10_000.0)], 100.0, 0.04).unwrap();
+        assert!(price_within_guard(intact.avg_price, 0.07, 20.0));
+        // Walking a thin book can breach the guard even when the best
+        // ask looks fine, because the average price is what we pay.
+        let thin = plan_taker_buy(&[(0.07, 200.0), (0.12, 10_000.0)], 100.0, 0.04).unwrap();
+        assert!(thin.avg_price > 0.084, "avg {}", thin.avg_price);
+        assert!(!price_within_guard(thin.avg_price, 0.07, 20.0));
+    }
+
+    #[test]
     fn fills_a_single_deep_level() {
         // $100 at 96¢, 5 % fee: cost/share = 0.96 + 0.05*0.96*0.04 = 0.96192.
         let plan = plan_taker_buy(&[(0.96, 10_000.0)], 100.0, 0.05).unwrap();

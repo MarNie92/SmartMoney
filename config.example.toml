@@ -146,6 +146,16 @@ sports = [
   ["scottish-premiership", "soccer_spl"],
 ]
 
+# Forward paper test "alerts" (pre-registered 2026-12-07): follow every
+# insider alert into the side the alerting wallet bought, at most one
+# position per event.
+[simulation.alerts]
+enabled = true
+max_days_to_end = 60
+max_price_move_pct = 20.0
+stake_usd = 100.0
+starting_balance_usd = 50000.0
+
 [backtest]
 follow_delays_minutes = [0, 5, 15, 60]
 score_buckets = [20.0, 40.0, 60.0, 80.0, 100.0]

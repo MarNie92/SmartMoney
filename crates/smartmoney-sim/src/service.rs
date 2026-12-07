@@ -2,14 +2,15 @@
 //! strategy, polls upcoming football for the anchor strategy, settles
 //! positions on resolution and snapshots equity. Simulation only.
 
+use crate::alerts;
 use crate::anchor::{anchor_probs, divergence_side, match_event, team_score, tokens, OddsEvent};
 use crate::engine::{mark_equity, plan_taker_buy};
 use crate::favorites;
 use smartmoney_collector::api::{parse_datetime, GammaEventWithMarkets, GammaMarket};
 use smartmoney_collector::PolymarketClient;
-use smartmoney_core::config::SimulationConfig;
+use smartmoney_core::config::{ScoringConfig, SimulationConfig};
 use smartmoney_core::fees::fee_rate;
-use smartmoney_scorer::ScorerEvent;
+use smartmoney_scorer::{effective_threshold, is_alert, ScorerEvent};
 use smartmoney_store::sim::NewSimPosition;
 use smartmoney_store::Store;
 use std::collections::HashMap;
@@ -44,6 +45,25 @@ pub enum SimEvent {
         slug: Option<String>,
         event_slug: Option<String>,
     },
+}
+
+/// One simulated taker buy, as a strategy asks for it.
+struct Order<'a> {
+    account_id: i64,
+    strategy: &'a str,
+    condition_id: &'a str,
+    token_id: &'a str,
+    outcome_index: Option<i64>,
+    /// Price the strategy keyed on, stored with the position.
+    trigger_price: Option<f64>,
+    fee: f64,
+    stake: f64,
+    label: Option<&'a str>,
+    /// The score that triggered this, so the delay from the original
+    /// trade to our entry stays measurable.
+    score_id: Option<i64>,
+    /// Reject a fill landing this far above `trigger_price`, in percent.
+    max_price_move_pct: Option<f64>,
 }
 
 fn now_ts() -> i64 {
@@ -146,6 +166,8 @@ pub struct SimService {
     cfg: SimulationConfig,
     favorites_account: Option<i64>,
     anchor_account: Option<i64>,
+    alerts_account: Option<i64>,
+    scoring: ScoringConfig,
     http: reqwest::Client,
     odds_base: String,
     events: Option<mpsc::Sender<SimEvent>>,
@@ -157,6 +179,7 @@ impl SimService {
         store: Store,
         client: PolymarketClient,
         cfg: SimulationConfig,
+        scoring: ScoringConfig,
         now: i64,
         events: Option<mpsc::Sender<SimEvent>>,
     ) -> anyhow::Result<Self> {
@@ -187,6 +210,17 @@ impl SimService {
         } else {
             None
         };
+        let alerts_account = if cfg.alerts.enabled {
+            let json = serde_json::to_string(&cfg.alerts)?;
+            Some(
+                store
+                    .ensure_sim_account("alerts", &json, cfg.alerts.starting_balance_usd, now)
+                    .await?
+                    .id,
+            )
+        } else {
+            None
+        };
         // Every account, so positions of retired strategies (a warm-up
         // run, say) still settle under their own name.
         let strategies = store
@@ -201,6 +235,8 @@ impl SimService {
             cfg,
             favorites_account,
             anchor_account,
+            alerts_account,
+            scoring,
             events,
             strategies,
             http: reqwest::Client::builder()
@@ -235,6 +271,10 @@ impl SimService {
         self.favorites_account.is_some()
     }
 
+    pub fn alerts_active(&self) -> bool {
+        self.alerts_account.is_some()
+    }
+
     pub fn anchor_active(&self) -> bool {
         self.anchor_account.is_some()
     }
@@ -242,7 +282,13 @@ impl SimService {
     /// React to a scorer event; errors are logged, never fatal.
     pub async fn handle_event(&self, event: &ScorerEvent) {
         let result = match event {
-            ScorerEvent::Scored { trade_id, .. } => self.try_favorites(*trade_id).await,
+            ScorerEvent::Scored {
+                score_id, trade_id, ..
+            } => {
+                let r = self.try_favorites(*trade_id).await;
+                let r2 = self.try_alerts(*score_id).await;
+                r.and(r2)
+            }
             ScorerEvent::MarketResolved { condition_id } => {
                 self.settle_condition(condition_id).await
             }
@@ -276,37 +322,99 @@ impl SimService {
                 {
                     return Ok(());
                 }
-                self.open_position(
-                    account,
-                    "favorites98",
-                    &trade.condition_id,
-                    &trade.token_id,
-                    trade.outcome_index,
-                    Some(trade.price),
-                    fee_rate(market.market.category),
-                    self.cfg.favorites.stake_usd,
-                    market.market.question.as_deref(),
-                )
+                self.open_position(Order {
+                    account_id: account,
+                    strategy: "favorites98",
+                    condition_id: &trade.condition_id,
+                    token_id: &trade.token_id,
+                    outcome_index: trade.outcome_index,
+                    trigger_price: Some(trade.price),
+                    fee: fee_rate(market.market.category),
+                    stake: self.cfg.favorites.stake_usd,
+                    label: market.market.question.as_deref(),
+                    score_id: None,
+                    max_price_move_pct: None,
+                })
                 .await
             }
         }
     }
 
+    /// Strategy "alerts": follow an alert into the side the alerting
+    /// wallet bought, at most once per event.
+    async fn try_alerts(&self, score_id: i64) -> anyhow::Result<()> {
+        let Some(account) = self.alerts_account else {
+            return Ok(());
+        };
+        let Some(scored) = self.store.scored_trade(score_id).await? else {
+            return Ok(());
+        };
+        let threshold = effective_threshold(&self.store, &self.scoring).await;
+        if !is_alert(
+            scored.total,
+            scored.price_asymmetry,
+            scored.cluster_bonus,
+            threshold,
+            &self.scoring,
+        ) {
+            return Ok(());
+        }
+        let Some(market) = self.store.market(&scored.condition_id).await? else {
+            return Ok(());
+        };
+        let now = now_ts();
+        if let Err(reason) = alerts::should_follow(&scored, &market, &self.cfg.alerts, now) {
+            tracing::info!(score_id, reason, "alerts skip");
+            return Ok(());
+        }
+        let event = alerts::event_key(&scored).to_owned();
+        if self
+            .store
+            .has_sim_position_in_event(account, &scored.condition_id, &event)
+            .await?
+        {
+            tracing::info!(score_id, event, "alerts skip: already in this event");
+            return Ok(());
+        }
+        let label = format!(
+            "{} ({} @ {:.1}c, Score {:.0})",
+            market.market.question.as_deref().unwrap_or("?"),
+            scored.outcome.as_deref().unwrap_or("?"),
+            scored.price * 100.0,
+            scored.total,
+        );
+        self.open_position(Order {
+            account_id: account,
+            strategy: "alerts",
+            condition_id: &scored.condition_id,
+            token_id: &scored.token_id,
+            outcome_index: scored.outcome_index,
+            trigger_price: Some(scored.price),
+            fee: fee_rate(market.market.category),
+            stake: self.cfg.alerts.stake_usd,
+            label: Some(&label),
+            score_id: Some(score_id),
+            max_price_move_pct: Some(self.cfg.alerts.max_price_move_pct),
+        })
+        .await
+    }
+
     /// Simulated taker buy against the live book. Returns whether a
     /// position was opened.
-    #[allow(clippy::too_many_arguments)]
-    async fn open_position(
-        &self,
-        account_id: i64,
-        strategy: &str,
-        condition_id: &str,
-        token_id: &str,
-        outcome_index: Option<i64>,
-        trigger_price: Option<f64>,
-        fee: f64,
-        stake: f64,
-        label: Option<&str>,
-    ) -> anyhow::Result<()> {
+    async fn open_position(&self, o: Order<'_>) -> anyhow::Result<()> {
+        let Order {
+            account_id,
+            strategy,
+            condition_id,
+            token_id,
+            outcome_index,
+            trigger_price,
+            fee,
+            stake,
+            label,
+            score_id,
+            max_price_move_pct,
+        } = o;
         let decided_at = now_ts();
         let book = self.client.book(token_id).await?;
         let snapshot = book.to_snapshot(decided_at);
@@ -323,9 +431,23 @@ impl SimService {
             );
             return Ok(());
         }
+        // Following a move that has already happened is how an edge is
+        // lost, so the fill has to stay near the price we keyed on.
+        if let (Some(limit), Some(trigger)) = (max_price_move_pct, trigger_price) {
+            if !crate::alerts::price_within_guard(plan.avg_price, trigger, limit) {
+                tracing::info!(
+                    strategy,
+                    condition_id,
+                    fill = plan.avg_price,
+                    trigger,
+                    "price moved too far: skipping paper fill"
+                );
+                return Ok(());
+            }
+        }
         let position = NewSimPosition {
             account_id,
-            score_id: None,
+            score_id,
             condition_id: condition_id.to_owned(),
             token_id: token_id.to_owned(),
             outcome_index,
@@ -588,17 +710,19 @@ impl SimService {
                         anchor[i],
                         mid
                     );
-                    self.open_position(
-                        account,
-                        "anchor2",
-                        &market.condition_id,
-                        buy_token,
-                        Some(buy_idx as i64),
-                        Some(trigger),
+                    self.open_position(Order {
+                        account_id: account,
+                        strategy: "anchor2",
+                        condition_id: &market.condition_id,
+                        token_id: buy_token,
+                        outcome_index: Some(buy_idx as i64),
+                        trigger_price: Some(trigger),
                         fee,
-                        a.stake_usd,
-                        Some(&label),
-                    )
+                        stake: a.stake_usd,
+                        label: Some(&label),
+                        score_id: None,
+                        max_price_move_pct: None,
+                    })
                     .await?;
                 }
             }

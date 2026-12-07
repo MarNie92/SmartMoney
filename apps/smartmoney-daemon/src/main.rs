@@ -85,6 +85,7 @@ async fn main() -> anyhow::Result<()> {
             store.clone(),
             sim_client,
             config.simulation.clone(),
+            config.scoring.clone(),
             chrono::Utc::now().timestamp(),
             Some(sim_tx),
         )
@@ -94,6 +95,7 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!(
         favorites98 = sim.favorites_active(),
         anchor2 = sim.anchor_active(),
+        alerts = sim.alerts_active(),
         "paper trading ready"
     );
     let sim_task = tokio::spawn(sim.clone().run(shutdown_rx.clone()));

@@ -253,6 +253,33 @@ impl Store {
         .await?)
     }
 
+    /// Whether the account already holds a position in this market or
+    /// anywhere else in the same event. Alerts cluster heavily inside an
+    /// event (125 of them covered 51 events, one of them 22 times), so
+    /// the alerts strategy counts per event to keep settled positions
+    /// independent. An empty `event_slug` falls back to the market.
+    pub async fn has_sim_position_in_event(
+        &self,
+        account_id: i64,
+        condition_id: &str,
+        event_slug: &str,
+    ) -> Result<bool> {
+        let n: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sim_positions p
+             LEFT JOIN markets m ON m.condition_id = p.condition_id
+             WHERE p.account_id = ?
+               AND (p.condition_id = ?
+                    OR (? <> '' AND m.event_slug = ?))",
+        )
+        .bind(account_id)
+        .bind(condition_id)
+        .bind(event_slug)
+        .bind(event_slug)
+        .fetch_one(self.pool())
+        .await?;
+        Ok(n > 0)
+    }
+
     /// Totals of one account, counted in the database rather than over a
     /// page of rows, so a display limit cannot distort them.
     pub async fn sim_account_stats(&self, account_id: i64) -> Result<SimAccountStats> {
@@ -417,6 +444,76 @@ mod tests {
         assert!((after[0].cash - 5004.0).abs() < 1e-9);
 
         assert!(store.open_sim_positions().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn one_position_per_event_blocks_sibling_markets() {
+        use crate::records::MarketRecord;
+        use smartmoney_core::types::MarketCategory;
+        let store = Store::open_in_memory().await.unwrap();
+        let market = |cid: &str, event: &str| MarketRecord {
+            condition_id: cid.into(),
+            gamma_id: None,
+            question: None,
+            slug: None,
+            event_slug: Some(event.into()),
+            category: MarketCategory::Sports,
+            gamma_category: None,
+            tags: Vec::new(),
+            volume_usd: None,
+            volume_24h_usd: None,
+            end_date: None,
+            closed: false,
+            outcomes: Vec::new(),
+            outcome_prices: Vec::new(),
+            clob_token_ids: Vec::new(),
+            neg_risk: None,
+            resolution_status: None,
+            raw_json: None,
+            fetched_at: 0,
+        };
+        // Two markets of the same fixture, plus one elsewhere.
+        store
+            .upsert_market(&market("0xdraw", "bayern-koeln"))
+            .await
+            .unwrap();
+        store
+            .upsert_market(&market("0xwin", "bayern-koeln"))
+            .await
+            .unwrap();
+        store
+            .upsert_market(&market("0xother", "other-event"))
+            .await
+            .unwrap();
+        let acc = store
+            .ensure_sim_account("alerts", "{}", 10_000.0, 0)
+            .await
+            .unwrap();
+
+        let mut p = pos(acc.id);
+        p.condition_id = "0xdraw".into();
+        store.open_sim_position(&p).await.unwrap();
+
+        // The sibling market of the same fixture is blocked: the draw and
+        // the win market are one happening.
+        assert!(store
+            .has_sim_position_in_event(acc.id, "0xwin", "bayern-koeln")
+            .await
+            .unwrap());
+        // A different event is free.
+        assert!(!store
+            .has_sim_position_in_event(acc.id, "0xother", "other-event")
+            .await
+            .unwrap());
+        // Without an event slug the market alone decides.
+        assert!(store
+            .has_sim_position_in_event(acc.id, "0xdraw", "")
+            .await
+            .unwrap());
+        assert!(!store
+            .has_sim_position_in_event(acc.id, "0xwin", "")
+            .await
+            .unwrap());
     }
 
     #[tokio::test]
