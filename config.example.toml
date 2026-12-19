@@ -78,6 +78,10 @@ starting_balance_usd = 1000.0
 execution_delay_seconds = 30
 fee_bps = 0.0
 manual_strategy = "manual"
+# Widest best-bid/best-ask distance a paper fill may cross. A book with no
+# bid at all, or wider than this, is a leftover sell order rather than a
+# price, and filling against it invents losses (see the 2026-12-19 note).
+max_book_spread = 0.10
 
 [[simulation.strategies]]
 name = "score60"
