@@ -254,6 +254,77 @@ Also still open: the user wants the project renamed from SmartMoney to
 OddsHunter (repo, crates, service, paths, database) — a flat rename
 plus a redeploy.
 
+## Dead order books invented losses (2026-12-19)
+
+The review on day 34 showed favorites98 at 140 settled, 134 won, 6
+lost, **-1.20 %** (bootstrap 95 % CI -4.86..+1.74), so the
+pre-registered criterion (ROI > 0 at >= 100 settled) was for the first
+time decidable and formally **failed**. Checking the losers first, per
+the settlement lesson, showed the measurement was partly an artefact.
+
+Four of the six losses sat at >= 98c and two of them were the same
+match (Hull City O/U 4.5 and O/U 5.5), which cannot both happen. The
+settlement was right: Gamma, the CLOB `/markets/<id>` tokens and the
+stored `outcome_index` all agree that we held "Over" and that "Under"
+won. The fill was wrong. The stored snapshot:
+
+    Over token:  bids []   asks [[0.97,18.19],[0.98,31.0],[0.99,65.42]]
+    Under token: bid 0.06  ask  -
+    Chargers 1H: bids []   asks [[0.98,75.0]]   -> we took exactly 75.0
+
+These are not markets. Polymarket's newer sports sub-markets
+(`sportsMarketType`: team totals, half spreads; condition ids
+`0x01..` padded with zeros, **sequential** clob token ids) can hold a
+single leftover sell order in a near-worthless token and no bid at
+all. The engine walked those asks, bought the losing side at 97-98c
+and consumed the whole book; `MIN_FILL_FRACTION` passed because $73
+clears half of a $100 stake. Their share of entries was growing fast:
+KW45-47 0 %, KW48 19 %, KW49 22 %, KW50 37 % — a market class that did
+not exist in the backtest sample at all.
+
+Fix: `engine::book_defect` rejects a fill when the book has no bid, or
+when best ask - best bid exceeds `simulation.max_book_spread`
+(default 0.10). The threshold is not fitted to the losses: of 503
+two-sided fills so far 368 sat inside 2c, 107 at 2-5c, 17 at 5-10c and
+11 wider, and 7 of those 11 were above 50c (a lone 2-4c bid against a
+98c ask), the same pathology as no bid at all. Over the existing
+sample the rule rejects 19 of 511 fills, which hold 6 of 140 settled
+positions and 3 of the 6 losses (-47.0 % on $573.57). The 492 it keeps
+run 134 settled, 3 lost, **+0.76 %**, essentially the +0.72 % of
+2026-12-06. Affected ids, for a later re-evaluation: no bid 386, 388,
+446 (settled, total loss) and 447, 472, 473, 496, 515 (open); spread
+over 10c 141, 178, 198, 281, 458, 495, 536, 563, 577, 578, 584.
+
+Second, smaller defect found in the same pass: two open positions
+carried `outcome_index` NULL, and settlement logs "cannot settle:
+unknown outcome index" and skips, so they would have stayed open for
+ever and dropped out of the sample unnoticed. `engine::outcome_index_for`
+now derives the index from the token's place in the market's token
+list, on both the open and the settle path, and logs an error when a
+stored index and the token list disagree.
+
+This is a bug fix, not a rule change: the entry rule, the stake, the
+horizon and the evaluation date are untouched, and the fix was chosen
+from what a tradable book is, not from which positions lost. The run
+to 2027-02-06 stands. Neither -1.20 % nor +0.76 % is currently a
+statement about the hypothesis, because up to a third of recent
+entries came from a population the backtest never covered.
+
+Deliberately **not** done: the 13 open rejected positions were left in
+the live database to settle normally rather than being voided, and the
+new sports sub-markets were not excluded from the entry rule. Dropping
+an entry class after seeing its losses is the error this project has
+avoided throughout; they are recorded as a subset instead, so both
+readings stay available at the evaluation.
+
+Also in that pass, reported but not decided: the `alerts` strategy
+puts 8 of its 23 entries at >= 99.7c, risking $100 to win $0.10-0.30
+(position 421 earned exactly $0.10). Its pre-registration assumed
+~15.8c entries and caps only the move relative to the trigger, not the
+absolute price. At 4 of 60 settled it is inconclusive by design, but
+the entry distribution is bimodal, not centred where the registration
+expected.
+
 ## Current status
 
 The plan lives in `ROADMAP.md` (phases 1-8); update its checkboxes as work

@@ -340,6 +340,29 @@ that strategy. SmartMoney stays read-only: simulated fills only.
       criterion. The count for the pre-registered evaluation starts
       from zero on 2026-11-15 with a fresh `favorites98` account.
       Nothing had settled yet, so no result was discarded.
+- [x] Engine fix 2026-12-19, during the run: a paper fill now requires a
+      two-sided book (`engine::book_defect`, no bid or a spread over
+      `simulation.max_book_spread` = 0.10 is skipped), and a position
+      without an `outcome_index` derives it from the market's token list
+      instead of never settling (`engine::outcome_index_for`). Cause:
+      Polymarket's newer sports sub-markets can carry a single leftover
+      ask in a worthless token and no bid, and the engine bought that
+      side at 97-98c, eating the whole book. Three such fills were
+      total losses, five more are open. The entry rule, stake, horizon
+      and evaluation date are unchanged; this corrects how a fill is
+      simulated, not which signals are followed. Interim numbers and the
+      affected position ids: see the 2026-12-19 note in CLAUDE.md.
+- Interim review 2026-12-19 (day 34): 140 settled, 134 won, 6 lost,
+      -$167.83 = **-1.20 %**, bootstrap 95 % CI -4.86..+1.74. The
+      criterion "ROI > 0 at >= 100 settled" is therefore formally
+      **failed** — but three of the six losses are the dead-book fills
+      above, and without them the figure is +0.76 % on 137 settled. The
+      371 open positions are marked 4.23 % below cost. No conclusion is
+      drawn either way: up to 37 % of recent weekly entries came from a
+      market class absent from the backtest sample. Per the 2026-12-06
+      decision the run continues to 2027-02-06 (~340 settled expected),
+      and the dead-book subset is reported separately rather than
+      removed from the rule.
 - Known deviation, deliberately not fixed: the deadline matcher only
       fires on questions starting with "Will ", so statements like
       "Zelenskyy out as Ukraine president by end of 2026?" pass as
@@ -400,6 +423,18 @@ Reported but not deciding: breakdown by marker type (112 longshot
 versus 18 cluster alerts so far), by entry delay, and against
 non-alerting trades >= $1000 in the same markets. The test starts from
 zero at launch; the alerts already resolved are not counted.
+
+Observation 2026-12-19, no rule change: after 12 days the account holds
+23 positions, 4 of them settled (1 win of $0.10, 3 total losses,
+-$299.90). That is far below the 60-position bar, so the result is
+inconclusive by design. What the registration did not anticipate is the
+shape of the entries: 8 of 23 sit at >= 99.7c, risking $100 to win
+$0.10-0.30, while the rest cluster at 3-17c as expected. The price
+guard caps only the fill's distance from the trigger, not the absolute
+price, so near-certain cluster alerts enter with a payoff that cannot
+repay a single loss. This is recorded now and left alone; changing the
+entry band after seeing four outcomes would repeat the mistake the
+registration exists to prevent.
 
 ## Phase 6: Full dashboard (milestone 7)
 

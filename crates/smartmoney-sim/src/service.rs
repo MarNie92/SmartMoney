@@ -4,7 +4,7 @@
 
 use crate::alerts;
 use crate::anchor::{anchor_probs, divergence_side, match_event, team_score, tokens, OddsEvent};
-use crate::engine::{mark_equity, plan_taker_buy};
+use crate::engine::{book_defect, mark_equity, outcome_index_for, plan_taker_buy};
 use crate::favorites;
 use smartmoney_collector::api::{parse_datetime, GammaEventWithMarkets, GammaMarket};
 use smartmoney_collector::PolymarketClient;
@@ -416,12 +416,42 @@ impl SimService {
             max_price_move_pct,
         } = o;
         let decided_at = now_ts();
+        // Settlement pays out by outcome index, so a position without one
+        // would stay open for good. Derive it from the market's token list
+        // when the trades API left it out.
+        let outcome_index = match self.store.market(condition_id).await? {
+            Some(m) => outcome_index_for(outcome_index, &m.market.clob_token_ids, token_id),
+            None => outcome_index,
+        };
+        if outcome_index.is_none() {
+            tracing::warn!(
+                strategy,
+                condition_id,
+                token_id,
+                "unknown outcome index: skipping paper fill"
+            );
+            return Ok(());
+        }
         let book = self.client.book(token_id).await?;
         let snapshot = book.to_snapshot(decided_at);
         let Some(plan) = plan_taker_buy(&snapshot.asks, stake, fee) else {
             tracing::warn!(strategy, condition_id, "no asks: skipping paper fill");
             return Ok(());
         };
+        // Asks alone are not a price. A book with no bid, or an absurd
+        // spread, carries a leftover sell order in a token nobody wants.
+        if let Some(defect) = book_defect(&snapshot.bids, &snapshot.asks, self.cfg.max_book_spread)
+        {
+            tracing::warn!(
+                strategy,
+                condition_id,
+                defect = defect.as_str(),
+                best_bid = snapshot.bids.first().map(|b| b.0),
+                best_ask = snapshot.asks.first().map(|a| a.0),
+                "book is not a market: skipping paper fill"
+            );
+            return Ok(());
+        }
         if plan.filled_fraction(stake) < MIN_FILL_FRACTION {
             tracing::warn!(
                 strategy,
@@ -510,10 +540,13 @@ impl SimService {
         };
         let now = now_ts();
         for p in positions {
-            let Some(per_share) = p
-                .outcome_index
-                .and_then(|i| usize::try_from(i).ok())
-                .and_then(|i| payouts.get(i).copied())
+            // Older positions may carry no outcome index; the token's
+            // place in the market supplies it rather than leaving them
+            // open for ever.
+            let Some(per_share) =
+                outcome_index_for(p.outcome_index, &market.market.clob_token_ids, &p.token_id)
+                    .and_then(|i| usize::try_from(i).ok())
+                    .and_then(|i| payouts.get(i).copied())
             else {
                 tracing::error!(position = p.id, "cannot settle: unknown outcome index");
                 continue;

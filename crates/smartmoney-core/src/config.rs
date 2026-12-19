@@ -277,6 +277,10 @@ pub struct SimulationConfig {
     pub fee_bps: f64,
     /// Strategy used for manual follows via the Telegram buttons.
     pub manual_strategy: String,
+    /// Largest best-bid/best-ask distance a paper fill may cross. A book
+    /// without any bid, or wider than this, is not a market price: see
+    /// the 2026-12-19 note on the dead sports sub-market books.
+    pub max_book_spread: f64,
     pub strategies: Vec<StrategyConfig>,
     pub favorites: FavoritesConfig,
     pub anchor: AnchorSimConfig,
@@ -426,6 +430,7 @@ impl Default for SimulationConfig {
             execution_delay_seconds: 30,
             fee_bps: 0.0,
             manual_strategy: "manual".into(),
+            max_book_spread: 0.10,
             favorites: FavoritesConfig::default(),
             anchor: AnchorSimConfig::default(),
             alerts: AlertsConfig::default(),
