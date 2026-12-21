@@ -325,6 +325,38 @@ absolute price. At 4 of 60 settled it is inconclusive by design, but
 the entry distribution is bimodal, not centred where the registration
 expected.
 
+## Status check 2026-12-21: the dead-book diagnosis held
+
+Two days after the fix went live (deployed 2026-12-19 20:53 UTC),
+favorites98 reads 148 settled, 137 won, 11 lost, 372 open, **-4.31 %**
+overall. All five losses added since the review are exactly the ids
+the 2026-12-19 pass had already listed as dead-book fills (447, 458,
+472, 473, 495); eight more of that subset are still open and will
+drag the headline number further. Excluding the 19 recorded ids the
+run is 137 settled, 3 lost (2.2 %), **+0.77 %**, bootstrap 95 % CI
+**-2.17..+3.02** (20k resamples, per-bet spread 15.2 pp) — unchanged
+from the +0.76 % at 134 settled. So the artefact reading was right and
+nothing new broke.
+
+The rule itself works: five rejections since the deploy, all
+`spread too wide` (one at bid 0.06 / ask 0.96), and of the nine
+entries since, none is a sports sub-market (`0x01..`) against 37 % in
+KW50. Entries fall accordingly, 9-17 a day before to 6 on 2026-12-20,
+the first full day after — one day is not yet a rate.
+
+Sample size to the evaluation is not at risk: 346 of the 364 clean
+open positions end by 2027-02-06, so about 480 settled rather than
+the ~300 projected on 2026-12-06, narrowing the interval to roughly
++-1.4 pp. anchor2 has finished settling (26 settled, -31.6 %, 0 open)
+as planned. favorites98-warmup stands at 18 settled, 18 won, +2.56 %.
+
+Found while rechecking: `sim_fills.snapshot_id` was `None` for all 599
+fills, hardcoded in `service::open_position`, and the sim never
+persisted the live book it walked. That is why the 2026-12-19 pass had
+to substitute the collector's snapshot of the triggering trade. Fixed
+with a regression test; it is observability only, no entry rule, stake,
+horizon or date is touched.
+
 ## Current status
 
 The plan lives in `ROADMAP.md` (phases 1-8); update its checkboxes as work
