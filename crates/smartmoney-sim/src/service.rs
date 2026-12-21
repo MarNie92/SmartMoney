@@ -475,6 +475,18 @@ impl SimService {
                 return Ok(());
             }
         }
+        // Record the book the fill walked. Without it no fill can be
+        // audited afterwards against what was actually on offer, which is
+        // how the dead-book losses stayed invisible for weeks. Losing the
+        // row costs the audit trail, not the measurement, so a failure
+        // here only warns.
+        let snapshot_id = match self.store.insert_book_snapshot(&snapshot).await {
+            Ok(id) => Some(id),
+            Err(e) => {
+                tracing::warn!(error = %e, token_id, "fill book snapshot failed");
+                None
+            }
+        };
         let position = NewSimPosition {
             account_id,
             score_id,
@@ -489,7 +501,7 @@ impl SimService {
             trigger_price,
             decided_at,
             filled_at: now_ts(),
-            snapshot_id: None,
+            snapshot_id,
         };
         match self.store.open_sim_position(&position).await {
             Ok(_) => {
@@ -796,6 +808,7 @@ impl SimService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wiremock::{Mock, MockServer};
 
     fn gamma_market(q: &str, cond: &str) -> GammaMarket {
         serde_json::from_value(serde_json::json!({
@@ -842,5 +855,76 @@ mod tests {
         assert!(upcoming_moneylines(&events, kickoff - 120, 3600, 300).is_empty());
         // Yes token resolution.
         assert_eq!(yes_token(&events[0].markets[0]).unwrap(), (0, "tok-yes"));
+    }
+
+    /// A paper fill has to point at the book it walked, or a later review
+    /// cannot tell a real price from a leftover sell order.
+    #[tokio::test]
+    async fn fill_records_the_book_it_walked() {
+        let server = MockServer::start().await;
+        Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path("/book"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "asset_id": "tok-yes",
+                    "bids": [{"price": "0.95", "size": "400"}, {"price": "0.94", "size": "900"}],
+                    "asks": [{"price": "0.97", "size": "300"}, {"price": "0.96", "size": "500"}]
+                })),
+            )
+            .mount(&server)
+            .await;
+        let collector_cfg = smartmoney_core::config::CollectorConfig {
+            clob_api_url: server.uri(),
+            max_requests_per_10s: 10_000,
+            ..Default::default()
+        };
+        let store = Store::open_in_memory().await.unwrap();
+        let sim = SimService::new(
+            store.clone(),
+            PolymarketClient::new(&collector_cfg).unwrap(),
+            SimulationConfig::default(),
+            ScoringConfig::default(),
+            100,
+            None,
+        )
+        .await
+        .unwrap();
+        let account = sim.favorites_account.unwrap();
+        sim.open_position(Order {
+            account_id: account,
+            strategy: "favorites98",
+            condition_id: "0xc1",
+            token_id: "tok-yes",
+            outcome_index: Some(0),
+            trigger_price: Some(0.96),
+            fee: 0.05,
+            stake: 100.0,
+            label: None,
+            score_id: None,
+            max_price_move_pct: None,
+        })
+        .await
+        .unwrap();
+
+        // The fill exists and names a snapshot.
+        let (snapshot_id, price): (Option<i64>, f64) =
+            sqlx::query_as("SELECT snapshot_id, price FROM sim_fills")
+                .fetch_one(store.pool())
+                .await
+                .unwrap();
+        let snapshot_id = snapshot_id.expect("fill must reference the book it walked");
+        // And that snapshot is the book we served, best-first.
+        let (token, bid, ask): (String, Option<f64>, Option<f64>) = sqlx::query_as(
+            "SELECT token_id, best_bid, best_ask FROM orderbook_snapshots WHERE id = ?",
+        )
+        .bind(snapshot_id)
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+        assert_eq!(token, "tok-yes");
+        assert_eq!(bid, Some(0.95));
+        assert_eq!(ask, Some(0.96));
+        // The fill walked that ask, so the two agree.
+        assert!((price - 0.96).abs() < 1e-9, "filled at {price}");
     }
 }
