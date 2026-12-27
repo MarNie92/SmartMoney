@@ -5,6 +5,11 @@ use crate::types::MarketCategory;
 /// Taker fee rate per category (docs.polymarket.com/trading/fees.md,
 /// checked 2026-11-10). Geopolitics is fee-free but cannot be told apart
 /// from politics here, so the higher rate is used (conservative).
+///
+/// Rates as of 2026-11-10, kept for the backtests over that period and as
+/// a fallback. Polymarket has since changed them and splits categories
+/// more finely; live code uses the rate published with each market
+/// (`smartmoney_collector::api::market_fee_rate`).
 pub fn fee_rate(category: MarketCategory) -> f64 {
     match category {
         MarketCategory::CryptoPrice => 0.07,

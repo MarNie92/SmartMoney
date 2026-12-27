@@ -1,16 +1,25 @@
 {
-  "history": [
+  "data": [
     {
-      "t": 1794070847,
-      "p": 0.895
+      "timestamp": 1798297200,
+      "price": 0.5,
+      "resolution_seconds": 300
     },
     {
-      "t": 1794078038,
-      "p": 0.895
+      "timestamp": 1798297500,
+      "price": 0.5,
+      "resolution_seconds": 300
     },
     {
-      "t": 1794081617,
-      "p": 0.895
+      "timestamp": 1798297800,
+      "price": 0.535,
+      "resolution_seconds": 300
     }
-  ]
+  ],
+  "pagination": {
+    "limit": 3,
+    "offset": 0,
+    "has_more": false,
+    "next_cursor": null
+  }
 }

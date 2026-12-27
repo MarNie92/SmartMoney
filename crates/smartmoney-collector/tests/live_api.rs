@@ -43,15 +43,38 @@ async fn live_endpoints_parse() {
     }
     let now = chrono::Utc::now().timestamp();
     let history = c
-        .prices_history(&t.token_id, now - 86_400, now, 60)
+        .prices_history(&t.token_id, now - 86_400, now, 300)
         .await
         .unwrap();
-    if let Some(p) = history.history.first() {
+    if let Some(p) = history.first() {
         assert!(
-            p.t > 1_700_000_000 && p.t < now + 3600,
+            p.timestamp > 1_700_000_000 && p.timestamp < now + 3600,
             "history t not seconds"
         );
     }
+}
+
+#[tokio::test]
+#[ignore = "hits the live Polymarket API"]
+async fn live_reward_endpoints_parse() {
+    let c = client();
+    let (markets, next) = c.reward_markets(None).await.unwrap();
+    assert!(next.is_some(), "a single page of reward markets");
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let m = markets
+        .iter()
+        .find(|m| m.rate_on(&today) > 0.0 && m.tokens.len() == 2)
+        .expect("no running reward");
+    assert!(m.rewards_max_spread > 0.0 && m.rewards_min_size > 0.0);
+    let one = c.reward_market(&m.condition_id).await.unwrap().unwrap();
+    assert_eq!(one.condition_id, m.condition_id);
+    let tokens: Vec<&str> = m.tokens.iter().map(|t| t.token_id.as_str()).collect();
+    assert!(!c.books(&tokens).await.unwrap().is_empty());
+    let since = chrono::Utc::now().timestamp() - 3600;
+    let trades = c.market_trades_since(&m.condition_id, since).await.unwrap();
+    assert!(trades.iter().all(|t| t.timestamp >= since));
+    let gamma = c.gamma_market(&m.condition_id).await.unwrap().unwrap();
+    assert!(smartmoney_collector::api::published_fee_rate(&gamma.raw).is_some());
 }
 
 #[tokio::test]

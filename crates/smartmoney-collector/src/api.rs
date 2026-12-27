@@ -433,17 +433,89 @@ pub struct Midpoint {
     pub mid: String,
 }
 
-/// CLOB `/prices-history` response; `t` is epoch seconds.
-#[derive(Debug, Clone, Deserialize)]
-pub struct PricesHistory {
-    #[serde(default)]
-    pub history: Vec<PricePoint>,
+/// One Data API `/v2/prices-history` row; `timestamp` is epoch seconds.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+pub struct PricePoint {
+    pub timestamp: i64,
+    pub price: f64,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize)]
-pub struct PricePoint {
-    pub t: i64,
-    pub p: f64,
+/// One row of CLOB `/rewards/markets/multi` and `/rewards/markets/{id}`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct RewardMarket {
+    pub condition_id: String,
+    #[serde(default)]
+    pub question: Option<String>,
+    #[serde(default)]
+    pub event_slug: Option<String>,
+    #[serde(default)]
+    pub end_date: Option<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub rewards_config: Vec<RewardConfig>,
+    /// Largest distance from the midpoint that still scores, in cents.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub rewards_max_spread: f64,
+    /// Smallest order that scores, in shares.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub rewards_min_size: f64,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub tokens: Vec<RewardToken>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RewardConfig {
+    /// USD per day.
+    pub rate_per_day: f64,
+    /// ISO dates; the single-market endpoint also lists future rewards.
+    #[serde(default)]
+    pub start_date: Option<String>,
+    #[serde(default)]
+    pub end_date: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RewardToken {
+    pub token_id: String,
+    #[serde(default)]
+    pub outcome: String,
+}
+
+impl RewardMarket {
+    /// Total USD per day of the rewards running on `date` (`YYYY-MM-DD`;
+    /// ISO dates compare correctly as text).
+    pub fn rate_on(&self, date: &str) -> f64 {
+        self.rewards_config
+            .iter()
+            .filter(|c| c.start_date.as_deref().is_none_or(|d| d <= date))
+            .filter(|c| c.end_date.as_deref().is_none_or(|d| d >= date))
+            .map(|c| c.rate_per_day)
+            .sum()
+    }
+}
+
+/// Taker fee rate Polymarket publishes for this market (`feesEnabled`,
+/// `feeSchedule.rate` in the raw Gamma object). `None` when the object
+/// says nothing about fees. Rates changed in autumn 2026 and differ
+/// within a category, so this beats `smartmoney_core::fees::fee_rate`.
+pub fn published_fee_rate(gamma: &serde_json::Value) -> Option<f64> {
+    if gamma.get("feesEnabled").and_then(|v| v.as_bool()) == Some(false) {
+        return Some(0.0);
+    }
+    gamma
+        .get("feeSchedule")?
+        .get("rate")?
+        .as_f64()
+        .filter(|r| (0.0..=1.0).contains(r))
+}
+
+/// Fee rate of a stored market: the published one, else the category's.
+pub fn market_fee_rate(record: &MarketRecord) -> f64 {
+    record
+        .raw_json
+        .as_deref()
+        .and_then(|raw| serde_json::from_str(raw).ok())
+        .and_then(|raw| published_fee_rate(&raw))
+        .unwrap_or_else(|| smartmoney_core::fees::fee_rate(record.category))
 }
 
 fn non_empty(s: Option<String>) -> Option<String> {
@@ -736,9 +808,44 @@ mod tests {
         assert_eq!(m.mid, "0.95");
         let m: Midpoint = serde_json::from_str(r#"{"mid_price":"0.5"}"#).unwrap();
         assert_eq!(m.mid, "0.5");
-        let h: PricesHistory = serde_json::from_str(&fixture("prices_history.json")).unwrap();
-        assert_eq!(h.history.len(), 3);
-        assert_eq!(h.history[0].t, 1794070847);
+        let h: Page<PricePoint> = serde_json::from_str(&fixture("prices_history.json")).unwrap();
+        assert_eq!(h.data.len(), 3);
+        assert_eq!(h.data[0].timestamp, 1798297200);
+        assert_eq!(h.data[2].price, 0.535);
+    }
+
+    #[test]
+    fn published_fees_beat_the_category_table() {
+        let v = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+        let on = v(r#"{"feesEnabled":true,"feeSchedule":{"exponent":1,"rate":0.01}}"#);
+        assert_eq!(published_fee_rate(&on), Some(0.01));
+        let off = v(r#"{"feesEnabled":false,"feeType":null}"#);
+        assert_eq!(published_fee_rate(&off), Some(0.0));
+        assert_eq!(published_fee_rate(&v("{}")), None);
+
+        let markets: Vec<GammaMarket> =
+            serde_json::from_str(&fixture("gamma_markets.json")).unwrap();
+        let mut r = markets.into_iter().next().unwrap().into_record(None, 0);
+        let table = smartmoney_core::fees::fee_rate(r.category);
+        assert_eq!(market_fee_rate(&r), table);
+        r.raw_json = Some(on.to_string());
+        assert_eq!(market_fee_rate(&r), 0.01);
+    }
+
+    #[test]
+    fn reward_rate_counts_only_running_rewards() {
+        let m: RewardMarket = serde_json::from_value(serde_json::json!({
+            "condition_id": "0x1", "rewards_max_spread": 3.5, "rewards_min_size": 50,
+            "rewards_config": [
+                {"rate_per_day": 200, "start_date": "2026-12-23", "end_date": "2500-12-31"},
+                {"rate_per_day": 7, "start_date": "2026-12-01", "end_date": "2026-12-20"},
+                {"rate_per_day": 9, "start_date": "2027-01-05", "end_date": "2500-12-31"}
+            ],
+            "tokens": [{"token_id": "y", "outcome": "Yes", "price": 0.1}]
+        }))
+        .unwrap();
+        assert_eq!(m.rate_on("2026-12-27"), 200.0);
+        assert_eq!(m.rate_on("2026-12-10"), 7.0);
     }
 
     #[test]

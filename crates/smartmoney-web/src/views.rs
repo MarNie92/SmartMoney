@@ -3,6 +3,7 @@
 use crate::format::{ago, category_label, cents, days, explain, short_addr, usd};
 use maud::{html, Markup, DOCTYPE};
 use smartmoney_core::config::ScoreWeights;
+use smartmoney_store::mm::MmMarket;
 use smartmoney_store::sim::{SimAccount, SimAccountStats, SimPosition};
 use smartmoney_store::{ScoredTrade, WalletRecord};
 
@@ -410,7 +411,59 @@ fn position_table(rows: &[SimPosition], now: i64) -> Markup {
     }
 }
 
-pub fn sim_page(accounts: &[SimAccountView], now: i64) -> Markup {
+/// The paper market maker: totals and one row per market, newest first.
+fn rewards_section(markets: &[MmMarket], fills: i64, now: i64) -> Markup {
+    let sum = |f: fn(&MmMarket) -> f64| markets.iter().map(f).sum::<f64>();
+    let (reward, trading) = (sum(|m| m.reward_usd), sum(MmMarket::trading_pnl));
+    let running = markets.iter().filter(|m| m.status != "done").count();
+    let signed = |v: f64| html! { span.pnl.neg[v < 0.0] { (format!("{v:+.2}$")) } };
+    html! {
+        section.sim-account {
+            h2 { "rewards20" }
+            p.status {
+                "Simuliertes Market Making für Liquiditätsprämien · aktive Märkte " (running)
+                " · Ausführungen " (fills)
+                " · Prämien (geschätzt) " (signed(reward))
+                " · Handel " (signed(trading))
+                " · Netto " (signed(reward + trading))
+            }
+            table.sim {
+                thead {
+                    tr {
+                        th { "Seit" }
+                        th { "Markt" }
+                        th.num { "Bestand" }
+                        th.num { "Prämien" }
+                        th.num { "Handel" }
+                        th.num { "Netto" }
+                    }
+                }
+                tbody {
+                    @for m in markets.iter().rev() {
+                        tr {
+                            td { (ago(m.entered_at, now)) }
+                            td.title {
+                                (m.question.as_deref().unwrap_or(&m.condition_id))
+                                @if m.status != "active" { " " span.muted { "(beendet)" } }
+                            }
+                            td.num { (format!("{:.0}", m.inventory)) }
+                            td.num { (signed(m.reward_usd)) }
+                            td.num { (signed(m.trading_pnl())) }
+                            td.num { (signed(m.net())) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn sim_page(
+    accounts: &[SimAccountView],
+    rewards: &[MmMarket],
+    reward_fills: i64,
+    now: i64,
+) -> Markup {
     layout(
         "Papierhandel – SmartMoney",
         "sim",
@@ -418,6 +471,9 @@ pub fn sim_page(accounts: &[SimAccountView], now: i64) -> Markup {
             h1 { "Papierhandel" }
             @if accounts.is_empty() {
                 p.empty { "Noch keine Strategie-Konten. Der Daemon legt sie beim Start an." }
+            }
+            @if !rewards.is_empty() {
+                (rewards_section(rewards, reward_fills, now))
             }
             @for v in accounts {
                 section.sim-account {

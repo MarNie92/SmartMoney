@@ -3,7 +3,7 @@
 
 use crate::api::{
     Activity, DataTrade, GammaEventWithMarkets, GammaMarket, Midpoint, OrderBook, Page, Position,
-    PricesHistory, ResolutionRow, UserStats, UserStatsResponse,
+    PricePoint, ResolutionRow, RewardMarket, UserStats, UserStatsResponse,
 };
 use crate::ratelimit::{Backoff, RateLimiter};
 use reqwest::StatusCode;
@@ -31,6 +31,15 @@ pub enum ApiError {
         url: String,
         source: serde_json::Error,
     },
+    #[error("{url} has more pages than we are willing to read")]
+    Truncated { url: String },
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct RewardPage {
+    data: Vec<RewardMarket>,
+    #[serde(default)]
+    next_cursor: Option<String>,
 }
 
 /// A parsed value plus the raw JSON it came from.
@@ -144,10 +153,21 @@ impl PolymarketClient {
 
     /// GET raw bytes with pacing and retries.
     async fn fetch_bytes(&self, url: &str, query: &[(&str, String)]) -> Result<Vec<u8>, ApiError> {
+        self.send_with_retries(url, || self.http.get(url).query(query))
+            .await
+    }
+
+    /// Send a read-only request with pacing, retrying 429 / 5xx / network
+    /// errors.
+    async fn send_with_retries(
+        &self,
+        url: &str,
+        request: impl Fn() -> reqwest::RequestBuilder,
+    ) -> Result<Vec<u8>, ApiError> {
         let mut attempt = 0;
         loop {
             self.limiter.acquire().await;
-            let result = self.http.get(url).query(query).send().await;
+            let result = request().send().await;
             let retry_delay = match result {
                 Ok(resp) if resp.status().is_success() => {
                     let bytes = resp.bytes().await.map_err(|source| ApiError::Http {
@@ -341,27 +361,120 @@ impl PolymarketClient {
         Ok(res.value.mid.parse().ok())
     }
 
-    /// Price history (`t` epoch seconds) between two timestamps.
+    /// Prices of a token between two timestamps (epoch seconds), oldest
+    /// first. Data API v2; the CLOB endpoint was retired (410) in
+    /// December 2026.
     pub async fn prices_history(
         &self,
         token_id: &str,
         start_ts: i64,
         end_ts: i64,
-        fidelity_minutes: u32,
-    ) -> Result<PricesHistory, ApiError> {
-        Ok(self
-            .get(
-                &format!("{}/prices-history", self.clob_url),
-                &[
-                    ("market", token_id.to_owned()),
-                    ("startTs", start_ts.to_string()),
-                    ("endTs", end_ts.to_string()),
-                    ("fidelity", fidelity_minutes.to_string()),
-                ],
-            )
-            .await?
-            .value)
+        bucket_seconds: u32,
+    ) -> Result<Vec<PricePoint>, ApiError> {
+        let url = format!("{}/v2/prices-history", self.data_url);
+        let mut points = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let mut query = vec![
+                ("token_id", token_id.to_owned()),
+                ("start", start_ts.to_string()),
+                ("end", end_ts.to_string()),
+                ("bucket_seconds", bucket_seconds.to_string()),
+                ("limit", "5000".to_owned()),
+            ];
+            if let Some(c) = cursor.take() {
+                query.push(("cursor", c));
+            }
+            let page = self.get::<Page<PricePoint>>(&url, &query).await?.value;
+            cursor = page.next_cursor().map(str::to_owned);
+            let empty = page.data.is_empty();
+            points.extend(page.data);
+            if cursor.is_none() || empty {
+                break;
+            }
+        }
+        points.sort_by_key(|p| p.timestamp);
+        Ok(points)
     }
+
+    /// Order books of up to 100 tokens in one read-only request. Tokens
+    /// without a book are missing from the result. Never cached.
+    pub async fn books(&self, token_ids: &[&str]) -> Result<Vec<OrderBook>, ApiError> {
+        let url = format!("{}/books", self.clob_url);
+        let body: Vec<_> = token_ids
+            .iter()
+            .map(|t| serde_json::json!({ "token_id": t }))
+            .collect();
+        let bytes = self
+            .send_with_retries(&url, || self.http.post(&url).json(&body))
+            .await?;
+        serde_json::from_slice(&bytes).map_err(|source| ApiError::Parse { url, source })
+    }
+
+    /// Markets with liquidity rewards, highest daily rate first. The
+    /// returned page carries the cursor of the next one; `LTE=` ends it.
+    pub async fn reward_markets(
+        &self,
+        cursor: Option<&str>,
+    ) -> Result<(Vec<RewardMarket>, Option<String>), ApiError> {
+        let mut query = vec![
+            ("page_size", "500".to_owned()),
+            ("order_by", "rate_per_day".to_owned()),
+            ("position", "DESC".to_owned()),
+        ];
+        if let Some(c) = cursor {
+            query.push(("next_cursor", c.to_owned()));
+        }
+        let page = self
+            .get::<RewardPage>(&format!("{}/rewards/markets/multi", self.clob_url), &query)
+            .await?
+            .value;
+        let next = page.next_cursor.filter(|c| !c.is_empty() && c != "LTE=");
+        Ok((page.data, next))
+    }
+
+    /// Present and future rewards of one market; `None` when it has none.
+    pub async fn reward_market(
+        &self,
+        condition_id: &str,
+    ) -> Result<Option<RewardMarket>, ApiError> {
+        let url = format!("{}/rewards/markets/{condition_id}", self.clob_url);
+        let page = self.get::<RewardPage>(&url, &[]).await?.value;
+        Ok(page.data.into_iter().next())
+    }
+
+    /// Trades of one market back to `since` (epoch seconds), any size,
+    /// taker side only, oldest first. Fails rather than return a
+    /// truncated list.
+    pub async fn market_trades_since(
+        &self,
+        condition_id: &str,
+        since: i64,
+    ) -> Result<Vec<DataTrade>, ApiError> {
+        const MAX_PAGES: usize = 20;
+        let url = format!("{}/v2/trades", self.data_url);
+        let mut trades: Vec<DataTrade> = Vec::new();
+        let mut cursor: Option<String> = None;
+        for _ in 0..MAX_PAGES {
+            let mut query = vec![
+                ("condition", condition_id.to_owned()),
+                ("limit", "500".to_owned()),
+            ];
+            if let Some(c) = cursor.take() {
+                query.push(("cursor", c));
+            }
+            let page = self.get::<Page<DataTrade>>(&url, &query).await?.value;
+            cursor = page.next_cursor().map(str::to_owned);
+            let reached = page.data.last().is_none_or(|t| t.timestamp < since);
+            trades.extend(page.data.into_iter().filter(|t| t.timestamp >= since));
+            if reached || cursor.is_none() {
+                trades.sort_by_key(|t| t.timestamp);
+                return Ok(trades);
+            }
+        }
+        Err(ApiError::Truncated { url })
+    }
+
     /// Open (not yet closed) events with a tag, soonest end first.
     pub async fn open_events(
         &self,

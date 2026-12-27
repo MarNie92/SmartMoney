@@ -56,7 +56,8 @@ dashboard is reached only via Tailscale (no public port) with a token.
   `2026-11-08 16:36:53.76+00`.
 - CLOB `/book`: price/size are strings, **bids ascending and asks descending
   (best last)**, `timestamp` in ms. We normalize to best-first. `/midpoint`
-  returns `{"mid": ".."}`. `/prices-history` `t` is epoch seconds.
+  returns `{"mid": ".."}`. `/prices-history` is retired
+  (410), see 2026-12-27.
 - Rate limits (per 10 s): Data v2 general 800, `/v2/trades` 300; Gamma
   `/markets` 300; CLOB `/book` 1500; 429 + `Retry-After`. Our client paces
   to `max_requests_per_10s` (default 50) and retries 429/5xx with backoff.
@@ -356,6 +357,43 @@ persisted the live book it walked. That is why the 2026-12-19 pass had
 to substitute the collector's snapshot of the triggering trade. Fixed
 with a regression test; it is observability only, no entry rule, stake,
 horizon or date is touched.
+
+## Status check and rewards20 (2026-12-27)
+
+favorites98: 167 settled, 153 won, 14 lost, -5.34 % overall. Without the
+19 recorded dead-book fills 153 settled, 3 lost, **+1.0 %**, bootstrap
+95 % CI -1.66..+3.01. alerts: 11 settled, 1 won, -91 %, inconclusive.
+Nothing changed in either rule.
+
+API changes found on the way:
+
+- CLOB `/prices-history` answers 410. Use Data API `/v2/prices-history`
+  (`token_id`, `start`, `end`, `bucket_seconds`, `limit` up to at least
+  5000, cursor); rows are `{timestamp, price}`.
+- Taker fees changed: crypto 0.01 (BTC 5/15-minute markets 0.05),
+  elections and tech 0.05, other politics, economics, culture and weather
+  0.01. Rates differ within our categories, so live fills now read
+  `feesEnabled` / `feeSchedule.rate` of the market (`market_fee_rate`);
+  `fees::fee_rate` stays as the November table for old backtests.
+- Maker rebates start at $200k weighted 30-day volume, so 0 for us.
+- Rewards: CLOB `/rewards/markets/multi` (sorted by `rate_per_day`) and
+  `/rewards/markets/{condition_id}`; about 8,000 markets paying about
+  $75k a day in total. Batched books: `POST /books`.
+- `/v2/trades?condition=`: `start` did not limit the result, so
+  `market_trades_since` pages newest-first and filters itself.
+- Geoblock: Germany is close-only, on the API as well. The VM stands in
+  Frankfurt and could not open real positions.
+
+New paper test **rewards20** (rules in ROADMAP Phase 5, registered before
+the code): a simulated two-sided 100-share quoter in 20 reward markets
+for 28 days. `market_maker.rs` is the pure replay engine, `rewards.rs`
+the service, tables `mm_markets`, `mm_fills`, `mm_days`. Books are
+recorded live and replayed 12 minutes later because the trades feed lags;
+unreplayed books live in memory, so a restart loses at most that window
+(quotes count as cancelled, no rewards accrue). It is separate from
+`sim_accounts`. The retrospective check leaned negative (16 markets:
+$238/day rewards vs $329/day price jumps), so a loss is a likely outcome.
+Rewards are modelled, never observed: treat them as an estimate.
 
 ## Current status
 
