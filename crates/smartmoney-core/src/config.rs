@@ -285,6 +285,38 @@ pub struct SimulationConfig {
     pub favorites: FavoritesConfig,
     pub anchor: AnchorSimConfig,
     pub alerts: AlertsConfig,
+    pub rewards: RewardsConfig,
+}
+
+/// Forward paper test "rewards20" (ROADMAP Phase 5, pre-registered
+/// 2026-12-27 before any code): simulated two-sided quotes in markets
+/// with liquidity rewards.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RewardsConfig {
+    pub enabled: bool,
+    pub markets: usize,
+    /// Shares per side, also the inventory cap per market.
+    pub size_shares: f64,
+    /// Days from the first quote until everything is liquidated.
+    pub duration_days: i64,
+    pub min_days_to_end: i64,
+    /// How far the replay runs behind the live books, so that the lagging
+    /// trades feed is complete for every replayed minute.
+    pub replay_delay_minutes: i64,
+}
+
+impl Default for RewardsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            markets: 20,
+            size_shares: 100.0,
+            duration_days: 28,
+            min_days_to_end: 7,
+            replay_delay_minutes: 12,
+        }
+    }
 }
 
 /// Forward paper test "favorites98" (ROADMAP Phase 5, pre-registered
@@ -434,6 +466,7 @@ impl Default for SimulationConfig {
             favorites: FavoritesConfig::default(),
             anchor: AnchorSimConfig::default(),
             alerts: AlertsConfig::default(),
+            rewards: RewardsConfig::default(),
             strategies: vec![
                 strategy("score60", 60.0),
                 strategy("score70", 70.0),
@@ -634,6 +667,15 @@ impl Config {
         }
         if self.simulation.starting_balance_usd <= 0.0 {
             return invalid("simulation.starting_balance_usd must be > 0");
+        }
+        let r = &self.simulation.rewards;
+        if r.size_shares <= 0.0 || r.duration_days <= 0 || r.replay_delay_minutes < 1 {
+            return invalid(
+                "simulation.rewards: size_shares, duration_days and replay_delay_minutes must be positive",
+            );
+        }
+        if r.markets == 0 || r.markets > 100 {
+            return invalid("simulation.rewards.markets must be within 1..=100");
         }
         let mut names = std::collections::BTreeSet::new();
         for s in &self.simulation.strategies {

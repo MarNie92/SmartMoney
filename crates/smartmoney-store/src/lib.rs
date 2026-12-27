@@ -1,5 +1,6 @@
 //! SQLite persistence for SmartMoney.
 
+pub mod mm;
 pub mod records;
 mod repo;
 pub mod scores;

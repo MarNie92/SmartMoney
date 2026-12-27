@@ -188,7 +188,15 @@ async fn sim(State(state): State<AppState>) -> Response {
             equity,
         });
     }
-    Html(views::sim_page(&data, now).into_string()).into_response()
+    let rewards = match state.store.mm_markets().await {
+        Ok(m) => m,
+        Err(e) => return server_error(e),
+    };
+    let fills = match state.store.mm_fill_count().await {
+        Ok(n) => n,
+        Err(e) => return server_error(e),
+    };
+    Html(views::sim_page(&data, &rewards, fills, now).into_string()).into_response()
 }
 
 async fn live(State(state): State<AppState>, Query(q): Query<FeedQuery>) -> Response {

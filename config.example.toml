@@ -160,6 +160,17 @@ max_price_move_pct = 20.0
 stake_usd = 100.0
 starting_balance_usd = 50000.0
 
+# Forward paper test "rewards20" (pre-registered 2026-12-27): simulated
+# two-sided quotes in 20 markets that pay liquidity rewards. No orders are
+# ever placed. Changing these values during the run invalidates the test.
+[simulation.rewards]
+enabled = true
+markets = 20
+size_shares = 100.0
+duration_days = 28
+min_days_to_end = 7
+replay_delay_minutes = 12
+
 [backtest]
 follow_delays_minutes = [0, 5, 15, 60]
 score_buckets = [20.0, 40.0, 60.0, 80.0, 100.0]

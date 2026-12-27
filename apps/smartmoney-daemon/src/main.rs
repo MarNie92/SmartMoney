@@ -99,6 +99,22 @@ async fn main() -> anyhow::Result<()> {
         "paper trading ready"
     );
     let sim_task = tokio::spawn(sim.clone().run(shutdown_rx.clone()));
+    // Its own client, so market selection never delays paper fills.
+    let rewards_task = if config.simulation.rewards.enabled {
+        let client =
+            PolymarketClient::new(&config.collector).context("building rewards HTTP client")?;
+        let rewards = smartmoney_sim::RewardsSim::load(
+            store.clone(),
+            client,
+            config.simulation.rewards.clone(),
+            config.simulation.max_book_spread,
+        )
+        .await
+        .context("starting the rewards paper test")?;
+        Some(tokio::spawn(rewards.run(shutdown_rx.clone())))
+    } else {
+        None
+    };
 
     // Telegram alerts (optional: needs SMARTMONEY_TELEGRAM_BOT_TOKEN).
     let bot = match &config.telegram.bot_token {
@@ -235,6 +251,9 @@ async fn main() -> anyhow::Result<()> {
     let _ = scorer_task.await;
     let _ = events_task.await;
     let _ = sim_task.await;
+    if let Some(t) = rewards_task {
+        let _ = t.await;
+    }
     if let Some(t) = bot_task {
         let _ = t.await;
     }
