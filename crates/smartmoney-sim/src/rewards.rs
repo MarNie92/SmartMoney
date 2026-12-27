@@ -534,7 +534,7 @@ async fn select(
             .map(|(m, _)| m.tokens[0].token_id.as_str())
             .collect();
         let books = client.books(&tokens).await?;
-        for (m, end) in chunk {
+        for (m, _) in chunk {
             let Some(book) = books.iter().find(|b| b.asset_id == m.tokens[0].token_id) else {
                 continue;
             };
@@ -557,15 +557,15 @@ async fn select(
                 && (0.10..=0.90).contains(&top.mid())
                 && top.spread() <= settings.max_book_spread
             {
-                ranked.push((m, *end, p, top, reward));
+                ranked.push((m, p, top, reward));
             }
         }
     }
-    ranked.sort_by(|a, b| b.4.total_cmp(&a.4));
+    ranked.sort_by(|a, b| b.3.total_cmp(&a.3));
     ranked.truncate(SHORTLIST);
 
     let mut scored = Vec::new();
-    for (m, end, p, top, reward) in ranked {
+    for (m, p, top, reward) in ranked {
         let history = client
             .prices_history(&m.tokens[0].token_id, now - HISTORY_DAYS * DAY_S, now, 300)
             .await?;
@@ -578,13 +578,13 @@ async fn select(
             continue;
         }
         if let Some(adverse) = estimate_adverse(&prices, top.spread() / 2.0, p.size) {
-            scored.push((m, end, p, reward, adverse));
+            scored.push((m, p, reward, adverse));
         }
     }
-    scored.sort_by(|a, b| (b.3 - b.4).total_cmp(&(a.3 - a.4)));
+    scored.sort_by(|a, b| (b.2 - b.3).total_cmp(&(a.2 - a.3)));
 
     let mut picks = Vec::new();
-    for (m, end, p, reward, adverse) in scored {
+    for (m, p, reward, adverse) in scored {
         if picks.len() >= free {
             break;
         }
@@ -596,6 +596,17 @@ async fn select(
             continue;
         }
         let Some(gamma) = client.gamma_market(&m.condition_id).await? else {
+            continue;
+        };
+        // The reward listing carries the end date of the whole event, which
+        // can lie a month after this market's own deadline.
+        let Some(end) = gamma
+            .value
+            .end_date
+            .as_deref()
+            .and_then(parse_datetime)
+            .filter(|end| end - now >= cfg.min_days_to_end * DAY_S)
+        else {
             continue;
         };
         let is_match = gamma.value.game_start_time.is_some();
@@ -751,6 +762,7 @@ mod tests {
             "/markets",
             json!([{"id": "1", "conditionId": "a", "question": "Will a happen?",
                     "clobTokenIds": "[\"a-yes\", \"a-no\"]", "closed": false,
+                    "endDate": "2027-05-01T00:00:00Z",
                     "feesEnabled": true, "feeSchedule": {"rate": 0.01}}]),
         )
         .await;
@@ -773,6 +785,61 @@ mod tests {
         assert_eq!((picks[0].fee_rate, picks[0].est_adverse), (0.01, 0.0));
         // 100 of ours beside 50 resting at the same distance.
         assert!((picks[0].est_reward - 50.0 * 2.0 / 3.0).abs() < 1e-6);
+        // The market's own end date counts, not the event's.
+        assert_eq!(Some(picks[0].end_date), parse_datetime("2027-05-01"));
+    }
+
+    /// Live on 2026-12-27: "... by December 31, 2026?" was listed with its
+    /// event's end date in February and passed the seven-day rule.
+    #[tokio::test]
+    async fn a_market_ending_before_its_event_is_not_entered() {
+        let server = MockServer::start().await;
+        mount(
+            &server,
+            "GET",
+            "/rewards/markets/multi",
+            json!({"data": [reward_row("a", "ev1", 20.0, "2027-02-01 04:59:00+00")]}),
+        )
+        .await;
+        mount(
+            &server,
+            "POST",
+            "/books",
+            json!([book("a-yes", "0.40", "0.42")]),
+        )
+        .await;
+        mount(
+            &server,
+            "GET",
+            "/v2/prices-history",
+            json!({"data": [{"timestamp": NOW - 6 * DAY_S, "price": 0.41},
+                            {"timestamp": NOW, "price": 0.41}]}),
+        )
+        .await;
+        mount(
+            &server,
+            "GET",
+            "/markets",
+            json!([{"id": "1", "conditionId": "a", "question": "Will a happen?",
+                    "clobTokenIds": "[\"a-yes\", \"a-no\"]", "closed": false,
+                    "endDate": "2027-01-01T04:59:00Z", "feesEnabled": false}]),
+        )
+        .await;
+        let settings = Settings {
+            cfg: RewardsConfig::default(),
+            max_book_spread: 0.10,
+        };
+        let picks = select(
+            &client(&server),
+            &settings,
+            HashSet::new(),
+            HashSet::new(),
+            20,
+            NOW,
+        )
+        .await
+        .unwrap();
+        assert!(picks.is_empty(), "{picks:?}");
     }
 
     #[tokio::test]
