@@ -6,7 +6,9 @@ use crate::alerts;
 use crate::anchor::{anchor_probs, divergence_side, match_event, team_score, tokens, OddsEvent};
 use crate::engine::{book_defect, mark_equity, outcome_index_for, plan_taker_buy};
 use crate::favorites;
-use smartmoney_collector::api::{parse_datetime, GammaEventWithMarkets, GammaMarket};
+use smartmoney_collector::api::{
+    market_fee_rate, parse_datetime, GammaEventWithMarkets, GammaMarket,
+};
 use smartmoney_collector::PolymarketClient;
 use smartmoney_core::config::{ScoringConfig, SimulationConfig};
 use smartmoney_core::fees::fee_rate;
@@ -329,7 +331,7 @@ impl SimService {
                     token_id: &trade.token_id,
                     outcome_index: trade.outcome_index,
                     trigger_price: Some(trade.price),
-                    fee: fee_rate(market.market.category),
+                    fee: market_fee_rate(&market.market),
                     stake: self.cfg.favorites.stake_usd,
                     label: market.market.question.as_deref(),
                     score_id: None,
@@ -390,7 +392,7 @@ impl SimService {
             token_id: &scored.token_id,
             outcome_index: scored.outcome_index,
             trigger_price: Some(scored.price),
-            fee: fee_rate(market.market.category),
+            fee: market_fee_rate(&market.market),
             stake: self.cfg.alerts.stake_usd,
             label: Some(&label),
             score_id: Some(score_id),
