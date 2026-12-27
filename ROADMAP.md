@@ -436,6 +436,56 @@ repay a single loss. This is recorded now and left alone; changing the
 entry band after seeing four outcomes would repeat the mistake the
 registration exists to prevent.
 
+### Strategy "rewards20": paper market making for liquidity rewards (pre-registered 2026-12-27, before any code)
+
+Hypothesis: the liquidity rewards of small, thinly quoted markets pay a
+100-share two-sided quoter more than it loses to adverse fills. A
+one-week retrospective check on 2026-12-27 was inconclusive and leaned
+negative: 16 markets picked on the first half of the week earned an
+estimated $238/day in rewards and lost $329/day to price jumps in the
+second half. That estimate counted every price flicker as a loss, so
+only a forward test with real books and real trades can decide.
+
+Rules (fixed):
+
+- 20 markets, 100 shares per side, so about $100 per market and $2,000
+  in total. Inventory is capped at +-100 shares per market.
+- Eligible: active reward, reward minimum size <= 100 shares, midpoint
+  10-90c, spread <= 10c and inside the reward band, end date >= 7 days
+  away, not a sports match and not a crypto price market.
+- Ranking: estimated reward per day minus the adverse price moves of the
+  last 7 days (5-minute prices). Best first, one market per event. A
+  market keeps its slot until it stops qualifying; a market that left is
+  never re-entered. Vacancies are refilled hourly.
+- Quotes: join the best bid and ask that carry the reward's minimum
+  size, refreshed once a minute, behind everything already resting there.
+- Exit: end date < 24 h away, reward gone, midpoint outside 5-95c, or no
+  usable book for an hour. Inventory is sold into the book as a taker,
+  including the market's fee; what cannot be sold waits for resolution.
+- Replay: books are recorded live, the simulation runs 12 minutes behind
+  because the trades feed lags about five. Decisions only see the book
+  and the inventory of their own minute.
+
+Deliberately pessimistic: a print through our price fills us, a print at
+our price only after the queue ahead, a level that vanished in a minute
+with prints against it fills us completely, no fill earns a maker
+rebate, competitors get the largest score their depth allows, and
+inventory is marked at what the book would pay right now, after fees.
+
+Runs 28 days from the first quote, then liquidates and stops. **PASS
+requires all of:**
+
+1. at least 25 days with >= 1200 of 1440 minutes recorded, and at least
+   20 distinct markets; otherwise the result is inconclusive;
+2. rewards plus trading result after fees above zero;
+3. a 95 % bootstrap interval of the net result excluding zero, both when
+   resampling markets and when resampling days.
+
+Reported but not deciding: the result without the best market, rewards
+and trading losses separately, share of fills by kind. A pass would
+justify a second look, not real money by itself: the test cannot see how
+other market makers react to our orders.
+
 ## Phase 6: Full dashboard (milestone 7)
 
 - [ ] Signal feed for both kinds with filters
