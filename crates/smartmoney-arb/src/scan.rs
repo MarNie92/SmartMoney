@@ -213,6 +213,26 @@ fn execute(pair: &Pair, combo: &Combo, plan: &Plan, books: &Books, decided: i64)
     })
 }
 
+/// Duration of recent scans; a slow scan means skipped ones.
+#[derive(Debug, Default)]
+struct Timing {
+    scans: u32,
+    total: Duration,
+    slowest: Duration,
+}
+
+impl Timing {
+    fn add(&mut self, d: Duration) {
+        self.scans += 1;
+        self.total += d;
+        self.slowest = self.slowest.max(d);
+    }
+
+    fn average_ms(&self) -> u64 {
+        (self.total / self.scans.max(1)).as_millis() as u64
+    }
+}
+
 fn now() -> i64 {
     chrono::Utc::now().timestamp()
 }
@@ -407,6 +427,7 @@ impl Scanner {
         let end = self.db.started_at(now()).await? + RUN_SECONDS;
         tracing::info!(ends_at = end, "scanning (read only)");
         let mut tracked = BTreeMap::new();
+        let mut timing = Timing::default();
         let mut tick = tokio::time::interval(Duration::from_secs(SCAN_SECONDS));
         tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
         while now() < end && !*shutdown.borrow() {
@@ -414,7 +435,19 @@ impl Scanner {
                 _ = shutdown.changed() => break,
                 Some(found) = pairs.recv() => self.merge(&mut tracked, found).await?,
                 _ = tick.tick() => {
+                    let begun = std::time::Instant::now();
                     let result = self.scan(&mut tracked).await;
+                    timing.add(begun.elapsed());
+                    if timing.scans >= 60 {
+                        tracing::info!(
+                            pairs = tracked.len(),
+                            average_ms = timing.average_ms(),
+                            slowest_ms = timing.slowest.as_millis() as u64,
+                            throttled = self.kalshi.throttled(),
+                            "scan timing"
+                        );
+                        timing = Timing::default();
+                    }
                     if let Err(e) = &result {
                         tracing::warn!(error = %e, "scan failed");
                     }
