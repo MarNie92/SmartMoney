@@ -121,6 +121,8 @@ keeps secrets in `/etc/smartmoney/smartmoney.env` outside the repo.
 | `smartmoney-web` | axum server with mobile-first dashboard |
 | `smartmoney-sim` | Paper trading |
 | `smartmoney-backtest` | CLI replaying resolved markets |
+| `smartmoney-arb` | Separate scanner comparing Polymarket and Kalshi sports markets (paper only) |
+| `smartmoney-sets` | Separate scanner for outcome sets of one match that always pay (paper only) |
 | `smartmoney-daemon` (apps/) | Runs collector, scorer, sim, bot and web together |
 
 ## Data sources

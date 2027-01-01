@@ -450,6 +450,23 @@ of different markets of one match of which at least one always pays $1.
 - Winners of single esports maps are settled inconsistently too often and
   are left out.
 
+## Running paper tests (2027-01-02)
+
+Rules are registered in ROADMAP Phase 5 and frozen until the end given here.
+Change nothing that touches them and judge nothing early.
+
+- match-sets: service `smartmoney-sets`, 2027-01-01 23:36:52 to 2027-01-15
+  23:36:52 UTC, then at most three days of settlements. `sudo -u smartmoney
+  /opt/smartmoney/bin/smartmoney-sets --db /var/lib/smartmoney/sets.db report`
+- kalshi-arb: service `smartmoney-arb`, 2027-01-01 19:00 to 2027-01-08 19:00
+  UTC, then at most three days of settlements. Same command with
+  `smartmoney-arb` and `arb.db`.
+- rewards20: inside the daemon, 2026-12-27 16:36 to 2027-01-24 16:36 UTC.
+  Restarting the daemon costs it up to 12 minutes.
+- favorites98: inside the daemon, evaluation on 2027-02-06.
+
+Both scanners resume after a restart and exit by themselves at the end.
+
 ## Current status
 
 The plan lives in `ROADMAP.md` (phases 1-8); update its checkboxes as work

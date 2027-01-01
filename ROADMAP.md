@@ -645,6 +645,14 @@ Settled before the start (2027-01-01):
 - A waiting time runs from the end of one look to the beginning of a later
   one, so it is never shorter than written above. The $250 per set hold for
   all purchases of that set together.
+- Settlement check: 432 invented purchases in 120 matches that had just ended,
+  settled by the finished program. All 916 outcomes that Gamma also lists got its
+  final price, and no set paid less than $1.
+- Load check: 16,700 near markets every 2 seconds without a failed look. The
+  busiest hours of the coming weekend have about 6,300.
+
+Started 2027-01-01 23:36:52 UTC. The last block ends 2027-01-15 23:36:52 UTC,
+settlements are awaited until 2027-01-18 23:36:52 UTC at the latest.
 
 ## Phase 6: Full dashboard (milestone 7)
 
