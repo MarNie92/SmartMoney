@@ -535,6 +535,97 @@ Not modelled: deposits, withdrawals, currency conversion, taxes, Kalshi
 access from Austria, and Polymarket's in-play order delay beyond the five
 seconds. A pass justifies checking those, not real money.
 
+### Scanner "match-sets": provable sets inside one sports match (pre-registered 2027-01-01, before any code)
+
+Background: one bot's method could be reconstructed completely (wallet
+`0xd1a6..1507`, 2026-11-10 to 2027-01-01). It buys outcomes of different
+markets of one match that together always pay at least $1, for example
+"over 2.5 goals" and "under 3.5 goals", whenever they cost less. In 53 days
+it bought 1,314 such sets in 743 matches, worth $5,760 after today's fees,
+with about $1,000 tied up on average. Of 1,298 settled sets 1,285 paid at
+least the guarantee; the 13 others came from two matches whose markets were
+settled inconsistently.
+
+The gaps are short. Of its 150 largest gaps with two outcomes, 54 % were
+still open after 2 seconds and 30 % after 5. Three ways of buying, computed
+on those 150 gaps (a leftover half assumed to cost 3.5c per share):
+
+| Order | complete | half | net |
+|---|---:|---:|---:|
+| sent at once, arrives after 5 s | 45 | 105 | $678 |
+| seen twice 5 s apart, then sent, arrives 2 s later | 42 | 3 | $986 |
+| sent at once, arrives after 2 s | 81 | 69 | $1,705 |
+
+The second is tested: it needs no fast connection and rarely leaves half a
+set. The third is measured on the side, because it shows what speed is worth.
+
+Hypothesis: a slow and careful buyer still earns from such sets after fees.
+
+Rules (fixed):
+
+- Read only. No account, no key, no orders.
+- Markets: events tagged `sports` that end between 8 h ago and 48 h ahead,
+  only while they accept orders, and only types the model understands:
+  winner, spread, total, team total, exact score, exact margin, both teams
+  to score, half-time result, first to score, corners; maps won in
+  best-of-n esports; thresholds of one statistic of one player or team.
+  Score types only for soccer, nba, wnba, cbb, cwbb, nfl, cfb, nhl, mlb,
+  euroleague and other basketball leagues (`bk..`). Not for tennis,
+  fighting, cricket or racing, where the winner is not simply the side with
+  more points.
+- Set: one outcome each of two or three markets of one match, such that in
+  every final result the model allows at least one pays the full $1. A push
+  (50/50) does not count as paying. Three outcomes that already contain a
+  set of two are left out.
+- Model check before the start: the same code runs over matches settled in
+  the preceding days. Market types that break sets systematically are
+  removed before the start. From the start on the model is frozen.
+- Gap: the set costs at most $0.98 per share including taker fees, for at
+  least 5 shares, and promises at least $0.50.
+- Reading: matches in play or starting within 30 minutes every 2 seconds,
+  open gaps every second, all others every 20 seconds.
+- Purchase: a gap has to show in every look for at least 5 seconds. Then
+  the number of shares and the highest price per outcome are fixed. The
+  paper order arrives at the first look at least 2 seconds later and gets
+  what is then still offered at or below these prices. If one of its
+  markets no longer accepts orders at that moment, the order is rejected.
+  An order that gets nothing is not a purchase.
+- Price levels are taken while the set costs at most $0.98. At most $250 per
+  set, $500 per match and $2,000 tied up at once, larger profits first. What
+  one paper order has taken is not offered to the next one.
+- Half sets: shares without a counterpart are sold at the first look at
+  least 2 seconds after the purchase, at no less than 5c below the price
+  paid. What finds no buyer, or is below the exchange minimum of 5 shares,
+  is held until settlement.
+- Fees: the market's published rate x p x (1 - p), for buying and selling.
+- Result: what every share really paid at settlement plus sales, minus cost
+  and fees. Inconsistent settlements therefore count as they come.
+
+Runs 14 blocks of 24 hours from the first look, then only waits for
+settlements (at most 3 more days) and exits. Complete sets that are still
+open then count at cost, single shares at zero. **PASS requires all of:**
+
+1. at least 12 of the 14 blocks in which the fast matches were read during
+   >= 80 % of the time (a look covers the time since the previous one, at
+   most 10 seconds), otherwise inconclusive;
+2. at least 40 purchases in at least 25 matches;
+3. net result >= $200;
+4. a 95 % bootstrap interval over matches that excludes zero;
+5. still positive without the best match.
+
+Too few purchases count as failed, not as inconclusive: a chance that
+hardly ever comes up for us is not one. At a third of the reference
+wallet's profit, about $35 a day, the bar of $200 would be cleared; no
+number is looked at as a reason to stop early or to go on longer.
+
+Reported but not deciding: the fast variant (first sight, arrival at the
+first look at least 2 seconds later, leftovers sold at any bid of that
+look), every gap with duration and size, before the start versus in play,
+inconsistent settlements, and the largest amount tied up at once. Not
+modelled: deposits, withdrawals, currency conversion, taxes, and access.
+Polymarket lists Germany, where the server stands, as close-only, on the API
+as well. A pass justifies checking those, not real money.
+
 ## Phase 6: Full dashboard (milestone 7)
 
 - [ ] Signal feed for both kinds with filters
