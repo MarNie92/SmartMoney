@@ -140,6 +140,21 @@ scp -i $env:USERPROFILE\.ssh\oracle_smartmoney `
 Reading the backup directory requires the `smartmoney` group; add
 yourself once with `sudo usermod -aG smartmoney ubuntu` and reconnect.
 
+### Kalshi scanner (optional, ends by itself)
+
+`smartmoney-arb` is a separate program with its own database. It reads
+public prices only and needs no secrets; the daemon is not touched.
+
+```bash
+cd ~/SmartMoney && git pull && nice cargo build --release -p smartmoney-arb
+sudo install -m 755 target/release/smartmoney-arb /opt/smartmoney/bin/
+sudo install -m 644 deploy/smartmoney-arb.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now smartmoney-arb
+
+# Results so far
+sudo -u smartmoney /opt/smartmoney/bin/smartmoney-arb --db /var/lib/smartmoney/arb.db report
+```
+
 ## 7. Moving the existing database (optional)
 
 The local database already holds collected trades and paper positions.

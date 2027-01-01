@@ -395,6 +395,27 @@ unreplayed books live in memory, so a restart loses at most that window
 $238/day rewards vs $329/day price jumps), so a loss is a likely outcome.
 Rewards are modelled, never observed: treat them as an estimate.
 
+## Kalshi sports scanner (2027-01-01)
+
+`crates/smartmoney-arb` (binary `smartmoney-arb run | pairs | report`),
+rules in ROADMAP Phase 5 "kalshi-arb", registered before the code. Own
+process, own unit, own database `arb.db`; not part of the daemon.
+
+- Kalshi public API without an account: `/milestones` (start times,
+  sorted), `/markets?series_ticker=` (a comma list in `event_ticker`
+  returns nothing), `/markets/orderbooks?tickers=..&tickers=..` (100 per
+  call, bids only, prices as strings). Milestone `start_date` is the
+  kick-off; `occurrence_datetime` is about the end. Limits for anonymous
+  requests are unpublished: 3 parallel readers got many 429s, 2 per second
+  for discovery works.
+- Winner markets match by start time and both team names; NBA/NFL by team
+  code, because Polymarket says "Spurs" and Kalshi "San Antonio". Men and
+  women of one college can play at the same time.
+- Polymarket's NO book is exactly the mirrored YES book (45 of 45).
+- Kalshi settles via `settlement_value_dollars` once `finalized`. Both
+  platforms pay a "fair price" when a match is cancelled, not necessarily
+  the same one.
+
 ## Current status
 
 The plan lives in `ROADMAP.md` (phases 1-8); update its checkboxes as work

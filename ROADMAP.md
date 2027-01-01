@@ -486,6 +486,55 @@ and trading losses separately, share of fills by kind. A pass would
 justify a second look, not real money by itself: the test cannot see how
 other market makers react to our orders.
 
+### Scanner "kalshi-arb": sports matches on Polymarket and Kalshi (pre-registered 2027-01-01, before any code)
+
+Background: a first snapshot on 2027-01-01 compared long-dated markets.
+Real gaps existed but were tiny (about $0-24 per market) and locked the
+money for one to two years. Sports settle within hours, so the same small
+gap could be worth taking there. That has not been measured.
+
+Hypothesis: a taker who buys one outcome on Polymarket and the opposite on
+Kalshi, for the same match, earns a profit after both fees.
+
+Rules (fixed):
+
+- Read only. No account, no key, no orders on either platform.
+- Match winner markets only. A pair needs the same start time, both teams
+  recognised by name or ticker code, the same number of outcomes, the same
+  gender, and no second candidate that fits equally well. Anything
+  ambiguous is left out and counted.
+- A pair is **verified** once both books were two-sided (spread <= 10c)
+  and their midpoints within 5c. Only verified pairs can be entered; the
+  others are listed for manual review.
+- Both books are read every 10 seconds, from 24 h before the start until
+  the market closes.
+- Entry: levels are taken while they leave at least 1c per share after
+  fees, at most $500 in total per match, expected profit at least $1. One
+  entry per match.
+- Execution: 5 seconds later, for the share count decided before, at
+  whatever prices the books show then. A gap that has vanished therefore
+  becomes a loss, as it would for a real taker.
+- Fees: Polymarket's published rate x p x (1 - p); Kalshi 0.07 x
+  multiplier x p x (1 - p), rounded up to a full cent per order.
+- Result: what both legs actually paid at settlement minus cost. This also
+  catches wrongly paired matches and differing rules.
+
+Runs 7 days from the first scan, then only waits for settlements (at most
+3 more days) and exits. **PASS requires all of:**
+
+1. at least 6 days with >= 7,000 of 8,640 scans, otherwise inconclusive;
+2. at least 10 settled entries;
+3. net result >= $100 for the week;
+4. a 95 % bootstrap interval over matches that excludes zero;
+5. no entry where both legs lost (that would be a wrong pair or differing
+   rules, and a single one costs more than many gaps earn).
+
+Reported but not deciding: before the start versus during play, every gap
+seen with its duration, and the largest amount of money tied up at once.
+Not modelled: deposits, withdrawals, currency conversion, taxes, Kalshi
+access from Austria, and Polymarket's in-play order delay beyond the five
+seconds. A pass justifies checking those, not real money.
+
 ## Phase 6: Full dashboard (milestone 7)
 
 - [ ] Signal feed for both kinds with filters

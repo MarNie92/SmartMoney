@@ -1,0 +1,37 @@
+[Unit]
+Description=SmartMoney Kalshi/Polymarket scanner (read only, ends by itself)
+Documentation=https://github.com/MarNie92/SmartMoney
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=smartmoney
+Group=smartmoney
+WorkingDirectory=/var/lib/smartmoney
+# No EnvironmentFile on purpose: the scanner needs no secrets.
+ExecStart=/opt/smartmoney/bin/smartmoney-arb --db /var/lib/smartmoney/arb.db run
+# Exits with success after the registered week; only a crash restarts it.
+Restart=on-failure
+RestartSec=30s
+# The daemon and its paper tests go first.
+Nice=10
+MemoryMax=1G
+StandardOutput=journal
+StandardError=journal
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+ReadWritePaths=/var/lib/smartmoney
+
+[Install]
+WantedBy=multi-user.target

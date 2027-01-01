@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "apps/smartmoney-daemon",
+    "crates/smartmoney-arb",
     "crates/smartmoney-backtest",
     "crates/smartmoney-bot",
     "crates/smartmoney-collector",
