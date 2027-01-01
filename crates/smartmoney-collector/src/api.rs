@@ -426,6 +426,22 @@ impl OrderBook {
     }
 }
 
+/// CLOB `/prices` entry of one token, asked for both sides. The values are
+/// documented as numbers but arrive as strings.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+pub struct BestPrices {
+    /// Best bid, 0 without one.
+    #[serde(rename = "BUY", default, deserialize_with = "number")]
+    pub bid: f64,
+    /// Best ask, 1 without one.
+    #[serde(rename = "SELL", default = "one", deserialize_with = "number")]
+    pub ask: f64,
+}
+
+fn one() -> f64 {
+    1.0
+}
+
 /// CLOB `/midpoint` response.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Midpoint {
@@ -520,6 +536,22 @@ pub fn market_fee_rate(record: &MarketRecord) -> f64 {
 
 fn non_empty(s: Option<String>) -> Option<String> {
     s.filter(|v| !v.trim().is_empty())
+}
+
+fn number<'de, D>(d: D) -> Result<f64, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Raw {
+        Number(f64),
+        Text(String),
+    }
+    match Raw::deserialize(d)? {
+        Raw::Number(n) => Ok(n),
+        Raw::Text(s) => s.parse().map_err(serde::de::Error::custom),
+    }
 }
 
 fn null_as_default<'de, D, T>(d: D) -> Result<T, D::Error>

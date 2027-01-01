@@ -7,7 +7,7 @@ use smartmoney_core::config::CollectorConfig;
 use smartmoney_core::MarketCategory;
 use smartmoney_store::Store;
 use tokio::sync::mpsc;
-use wiremock::matchers::{method, path, query_param};
+use wiremock::matchers::{body_json, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 fn fixture(name: &str) -> String {
@@ -173,6 +173,55 @@ async fn client_errors_are_not_retried() {
     };
     let client = PolymarketClient::new(&cfg).unwrap();
     assert!(client.book("123").await.is_err());
+}
+
+#[tokio::test]
+async fn best_prices_ask_for_both_sides() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/prices"))
+        .and(body_json(serde_json::json!([
+            {"token_id": "1", "side": "BUY"}, {"token_id": "1", "side": "SELL"},
+            {"token_id": "2", "side": "BUY"}, {"token_id": "2", "side": "SELL"},
+        ])))
+        // Strings as served live, numbers as documented; token 2 has no ask.
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "1": {"BUY": "0.38", "SELL": "0.4"}, "2": {"BUY": 0.97},
+        })))
+        .mount(&server)
+        .await;
+    let cfg = CollectorConfig {
+        clob_api_url: server.uri(),
+        ..Default::default()
+    };
+    let client = PolymarketClient::new(&cfg).unwrap();
+    let prices = client.best_prices(&["1", "2"]).await.unwrap();
+    assert_eq!((prices["1"].bid, prices["1"].ask), (0.38, 0.4));
+    assert_eq!((prices["2"].bid, prices["2"].ask), (0.97, 1.0));
+}
+
+#[tokio::test]
+async fn resolutions_are_asked_for_together() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v2/resolutions"))
+        .and(query_param("condition", "0xa,0xb"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"data": [
+                {"condition_id": "0xb", "status": "resolved", "payouts": [730_000, 270_000]},
+            ]})),
+        )
+        .mount(&server)
+        .await;
+    let cfg = CollectorConfig {
+        data_api_url: server.uri(),
+        ..Default::default()
+    };
+    let client = PolymarketClient::new(&cfg).unwrap();
+    let asked = ["0xa".to_owned(), "0xb".to_owned()];
+    let rows = client.resolutions(&asked).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].to_resolution().unwrap().payouts, [0.73, 0.27]);
 }
 
 #[tokio::test]
