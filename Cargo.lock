@@ -1931,7 +1931,6 @@ dependencies = [
  "anyhow",
  "chrono",
  "clap",
- "fastrand",
  "futures",
  "reqwest",
  "serde_json",
@@ -2004,6 +2003,7 @@ dependencies = [
 name = "smartmoney-core"
 version = "0.1.0"
 dependencies = [
+ "fastrand",
  "serde",
  "thiserror",
  "toml",
@@ -2040,6 +2040,24 @@ dependencies = [
  "smartmoney-store",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "smartmoney-sets"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "clap",
+ "futures",
+ "serde_json",
+ "smartmoney-collector",
+ "smartmoney-core",
+ "sqlx",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "wiremock",
 ]
 
 [[package]]

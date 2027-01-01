@@ -1,5 +1,7 @@
 //! Profit arithmetic and the pre-registered verdict. Pure, no I/O.
 
+use smartmoney_core::stats::bootstrap_total;
+
 /// Ask levels, cheapest first: (price, shares).
 pub type Asks = [(f64, f64)];
 
@@ -136,20 +138,6 @@ pub struct Verdict {
     pub text: &'static str,
     pub total: f64,
     pub ci: Option<(f64, f64)>,
-}
-
-/// 95 % bootstrap interval of the total, resampling matches.
-pub fn bootstrap_total(pnl: &[f64], rounds: usize, seed: u64) -> Option<(f64, f64)> {
-    if pnl.len() < 2 {
-        return None;
-    }
-    let mut rng = fastrand::Rng::with_seed(seed);
-    let mut totals: Vec<f64> = (0..rounds)
-        .map(|_| (0..pnl.len()).map(|_| pnl[rng.usize(..pnl.len())]).sum())
-        .collect();
-    totals.sort_by(f64::total_cmp);
-    let at = |q: f64| totals[((rounds - 1) as f64 * q).round() as usize];
-    Some((at(0.025), at(0.975)))
 }
 
 /// The pass rule registered in ROADMAP Phase 5 on 2027-01-01.

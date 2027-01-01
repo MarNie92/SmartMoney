@@ -69,7 +69,15 @@ async fn live_reward_endpoints_parse() {
     let one = c.reward_market(&m.condition_id).await.unwrap().unwrap();
     assert_eq!(one.condition_id, m.condition_id);
     let tokens: Vec<&str> = m.tokens.iter().map(|t| t.token_id.as_str()).collect();
-    assert!(!c.books(&tokens).await.unwrap().is_empty());
+    let books = c.books(&tokens).await.unwrap();
+    assert!(!books.is_empty());
+    // The short form has to tell the same story, up to moves in between.
+    let prices = c.best_prices(&tokens).await.unwrap();
+    for b in books.iter().map(|b| b.to_snapshot(0)) {
+        let p = prices[&b.token_id];
+        assert!((b.best_bid().unwrap_or(0.0) - p.bid).abs() < 0.05, "{p:?}");
+        assert!((b.best_ask().unwrap_or(1.0) - p.ask).abs() < 0.05, "{p:?}");
+    }
     let since = chrono::Utc::now().timestamp() - 3600;
     let trades = c.market_trades_since(&m.condition_id, since).await.unwrap();
     assert!(trades.iter().all(|t| t.timestamp >= since));

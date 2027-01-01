@@ -155,6 +155,22 @@ sudo systemctl daemon-reload && sudo systemctl enable --now smartmoney-arb
 sudo -u smartmoney /opt/smartmoney/bin/smartmoney-arb --db /var/lib/smartmoney/arb.db report
 ```
 
+### Match set scanner (optional, ends by itself)
+
+`smartmoney-sets` works the same way: own program, own database, public
+prices only. It watches for 14 days, waits up to three more for settlements
+and exits. A restart continues where it stopped.
+
+```bash
+cd ~/SmartMoney && git pull && nice cargo build --release -p smartmoney-sets
+sudo install -m 755 target/release/smartmoney-sets /opt/smartmoney/bin/
+sudo install -m 644 deploy/smartmoney-sets.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now smartmoney-sets
+
+# Results so far
+sudo -u smartmoney /opt/smartmoney/bin/smartmoney-sets --db /var/lib/smartmoney/sets.db report
+```
+
 ## 7. Moving the existing database (optional)
 
 The local database already holds collected trades and paper positions.

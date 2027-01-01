@@ -8,6 +8,7 @@ members = [
     "crates/smartmoney-collector",
     "crates/smartmoney-core",
     "crates/smartmoney-scorer",
+    "crates/smartmoney-sets",
     "crates/smartmoney-sim",
     "crates/smartmoney-store",
     "crates/smartmoney-web",

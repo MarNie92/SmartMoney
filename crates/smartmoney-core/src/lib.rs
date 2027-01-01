@@ -7,6 +7,7 @@ pub mod classify;
 pub mod config;
 pub mod fees;
 pub mod secret;
+pub mod stats;
 pub mod types;
 
 pub use classify::classify_market;

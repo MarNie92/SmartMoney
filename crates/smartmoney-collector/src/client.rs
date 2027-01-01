@@ -2,14 +2,15 @@
 //! Read-only: this client never places orders.
 
 use crate::api::{
-    Activity, DataTrade, GammaEventWithMarkets, GammaMarket, Midpoint, OrderBook, Page, Position,
-    PricePoint, ResolutionRow, RewardMarket, UserStats, UserStatsResponse,
+    Activity, BestPrices, DataTrade, GammaEventWithMarkets, GammaMarket, Midpoint, OrderBook, Page,
+    Position, PricePoint, ResolutionRow, RewardMarket, UserStats, UserStatsResponse,
 };
 use crate::ratelimit::{Backoff, RateLimiter};
 use reqwest::StatusCode;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use smartmoney_core::config::CollectorConfig;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -315,6 +316,18 @@ impl PolymarketClient {
         Ok(res.value.data.into_iter().next())
     }
 
+    /// Resolutions of up to 20 markets in one request. Markets without one
+    /// are missing from the result.
+    pub async fn resolutions(
+        &self,
+        condition_ids: &[String],
+    ) -> Result<Vec<ResolutionRow>, ApiError> {
+        let url = format!("{}/v2/resolutions", self.data_url);
+        let query = [("condition", condition_ids.join(","))];
+        let res: WithRaw<Page<ResolutionRow>> = self.get(&url, &query).await?;
+        Ok(res.value.data)
+    }
+
     /// Gamma market by condition id, including tags. Returns the market and
     /// its raw JSON object.
     pub async fn gamma_market(
@@ -404,6 +417,25 @@ impl PolymarketClient {
         let body: Vec<_> = token_ids
             .iter()
             .map(|t| serde_json::json!({ "token_id": t }))
+            .collect();
+        let bytes = self
+            .send_with_retries(&url, || self.http.post(&url).json(&body))
+            .await?;
+        serde_json::from_slice(&bytes).map_err(|source| ApiError::Parse { url, source })
+    }
+
+    /// Best bid and ask of up to 250 tokens in one read-only request, much
+    /// smaller than their books. Closed markets are missing from the result.
+    pub async fn best_prices(
+        &self,
+        token_ids: &[&str],
+    ) -> Result<HashMap<String, BestPrices>, ApiError> {
+        let url = format!("{}/prices", self.clob_url);
+        let body: Vec<_> = token_ids
+            .iter()
+            .flat_map(|t| {
+                ["BUY", "SELL"].map(|side| serde_json::json!({ "token_id": t, "side": side }))
+            })
             .collect();
         let bytes = self
             .send_with_retries(&url, || self.http.post(&url).json(&body))
