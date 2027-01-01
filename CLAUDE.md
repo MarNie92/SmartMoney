@@ -433,7 +433,9 @@ of different markets of one match of which at least one always pays $1.
 - CLOB `POST /prices` (500 rows, so 250 tokens with both sides): `BUY` is
   the best bid, `SELL` the best ask, strings although documented as numbers,
   a missing side is 0 or 1, closed tokens are missing. Same prices as
-  `/books` at a twentieth of the size. 500 requests per 10 s each.
+  `/books` at a twentieth of the size. 500 requests per 10 s each, counted
+  per IP address over all programs. The 429 text names 80 per 10 s, which is
+  outdated: 575 passed within 7 s before the first refusal (2027-01-01).
 - `/v2/resolutions?condition=` takes at most 20 comma-separated ids. Few
   resolved markets lack `payouts`; only then the final Gamma prices count,
   and only if the row says `resolved`.
