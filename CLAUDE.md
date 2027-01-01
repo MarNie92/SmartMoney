@@ -156,9 +156,11 @@ timer 03:30 UTC keeping seven archives. Dashboard binds to the
 Tailscale address only; no public port but SSH. Setup steps and
 everyday commands: `docs/DEPLOY.md`.
 
-## Mechanical arbitrage: closed (2026-11-24)
+## Mechanical arbitrage: weather buckets and ladders closed (2026-11-24)
 
-Two checks, both negative, so neither needs repeating.
+Two checks, both negative, so neither needs repeating. They say nothing
+about sports matches with many related markets, where one bot does earn
+(see "Match set scanner").
 
 Multi-outcome sums: in weather bucket events exactly one bucket wins,
 so the YES prices must sum to 1. Across six active events buying every
@@ -415,6 +417,36 @@ process, own unit, own database `arb.db`; not part of the daemon.
 - Kalshi settles via `settlement_value_dollars` once `finalized`. Both
   platforms pay a "fair price" when a match is cancelled, not necessarily
   the same one.
+
+## Match set scanner (2027-01-01)
+
+`crates/smartmoney-sets` (binary `smartmoney-sets run | report | verify |
+markets`), rules in ROADMAP Phase 5 "match-sets", registered before the code.
+Own process, own unit, own database `sets.db`. A set is two or three outcomes
+of different markets of one match of which at least one always pays $1.
+
+- `model.rs` turns a market into a statement about the final result and
+  finds every set by enumeration (about 1.9 million over two days of
+  matches). Wordings it does not know exactly are left out. `verify` replays
+  settled matches: run it after any change to the model.
+- `engine.rs` is pure: books and clock come from outside.
+- CLOB `POST /prices` (500 rows, so 250 tokens with both sides): `BUY` is
+  the best bid, `SELL` the best ask, strings although documented as numbers,
+  a missing side is 0 or 1, closed tokens are missing. Same prices as
+  `/books` at a twentieth of the size. 500 requests per 10 s each.
+- `/v2/resolutions?condition=` takes at most 20 comma-separated ids. Few
+  resolved markets lack `payouts`; only then the final Gamma prices count,
+  and only if the row says `resolved`.
+- Gamma `acceptingOrders` is the documented sign that a market takes
+  orders. Gamma repeats an identical query for up to five minutes; a changed
+  `limit` gets a fresh answer.
+- `secondsDelay`: buying orders in most sports markets are held for 1 s,
+  before and during play. Exchange minimum: 5 shares per order.
+- One match is spread over several events with the same slug up to the date.
+  Cancelled matches settle every market at its last fair price (since about
+  2026-12-19; before that spreads and totals 50/50).
+- Winners of single esports maps are settled inconsistently too often and
+  are left out.
 
 ## Current status
 

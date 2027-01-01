@@ -626,6 +626,26 @@ modelled: deposits, withdrawals, currency conversion, taxes, and access.
 Polymarket lists Germany, where the server stands, as close-only, on the API
 as well. A pass justifies checking those, not real money.
 
+Settled before the start (2027-01-01):
+
+- Model check over the 21 days before: 3,352 matches with 18.1 million sets.
+  In 12 matches at least one set paid less than $1. Six were soccer matches
+  cancelled under the rules valid until about 19 December, which settled
+  spreads and totals 50/50 but the winner differently. Five were cancelled or
+  forfeited matches settled at fair prices that added up to $0.91 to $0.99.
+  One was a best-of-five that began at 1-0. No market type breaks sets by
+  itself.
+- Winners of single esports maps (`child_moneyline`) are removed by the rule
+  above. In the reference wallet's history they are the only type that lost
+  money: 72 sets with $202 guaranteed brought -$152, because 12 of them were
+  settled inconsistently. All other types together had one such case in 1,226.
+- Markets that hold a buying order back for more than one second
+  (`secondsDelay`) are left out. Two seconds of travel cover a hold of one
+  second, which most sports markets have.
+- A waiting time runs from the end of one look to the beginning of a later
+  one, so it is never shorter than written above. The $250 per set hold for
+  all purchases of that set together.
+
 ## Phase 6: Full dashboard (milestone 7)
 
 - [ ] Signal feed for both kinds with filters
