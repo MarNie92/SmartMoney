@@ -1925,6 +1925,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "smartmoney-arb"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "clap",
+ "fastrand",
+ "futures",
+ "reqwest",
+ "serde_json",
+ "smartmoney-collector",
+ "smartmoney-core",
+ "sqlx",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "wiremock",
+]
+
+[[package]]
 name = "smartmoney-backtest"
 version = "0.1.0"
 dependencies = [
